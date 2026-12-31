@@ -16,6 +16,7 @@
  */
 package bftsmart.tom;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.locks.Condition;
@@ -265,6 +266,19 @@ public class ServiceReplica {
         t.start();
     }
 
+    /** Keeps what is needed to rebuild the decided value, whose hash is the one signed in the proof. */
+    private MessageContext emptyBatchContext(int cid, int regency, int leader, CertifiedDecision decision) {
+        ByteBuffer value = ByteBuffer.wrap(decision.getDecision()); // see BatchBuilder
+        long timestamp = value.getLong();
+        int nonces = value.getInt();
+        long seed = nonces > 0 ? value.getLong() : 0;
+        MessageContext context = new MessageContext(-1, SVController.getCurrentViewId(),
+                TOMMessageType.ORDERED_REQUEST, -1, -1, -1, -1, null, timestamp, nonces, seed, regency, leader, cid,
+                decision.getConsMessages(), null, true);
+        context.setLastInBatch();
+        return context;
+    }
+
     public void receiveMessages(int consId[], int regencies[], int leaders[], CertifiedDecision[] cDecs, TOMMessage[][] requests) {
         int numRequests = 0;
         int consensusCount = 0;
@@ -273,6 +287,18 @@ public class ServiceReplica {
         boolean noop = true;
 
         for (TOMMessage[] requestsFromConsensus : requests) {
+
+            if (requestsFromConsensus.length == 0) {
+                // FIT-LDAP: a new leader without pending requests proposes an empty batch. It must be logged
+                // like any other decision: a gap in the log makes every later state transfer impossible
+                if (this.recoverer != null) {
+                    this.recoverer.noOp(consId[consensusCount], new byte[0][], new MessageContext[] {
+                            emptyBatchContext(consId[consensusCount], regencies[consensusCount],
+                                    leaders[consensusCount], cDecs[consensusCount])});
+                }
+                consensusCount++;
+                continue;
+            }
 
             TOMMessage firstRequest = requestsFromConsensus[0];
             int requestCount = 0;

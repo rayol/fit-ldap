@@ -39,6 +39,8 @@ public final class DirectoryStore implements AutoCloseable {
     private final List<LdapBackend> servers;
     private final String base;
     private final Set<LdapBackend> stale = ConcurrentHashMap.newKeySet();
+    /** The last server set aside is the only one known to hold every write that succeeded. */
+    private volatile LdapBackend lastInUse;
 
     public DirectoryStore(List<LdapBackend> servers, String base) {
         this.servers = List.copyOf(servers);
@@ -143,12 +145,16 @@ public final class DirectoryStore implements AutoCloseable {
 
     private void setAside(LdapBackend server, LDAPException e) {
         if (stale.add(server)) {
+            lastInUse = server;
             LOG.warn("{} set aside: {} {}", server.name(), e.getResultCode(), e.getMessage());
         }
     }
 
     /** Brings servers that were set aside, or whose content differs from the primary, up to date. */
     public void repair() throws UnavailableException {
+        if (stale.size() == servers.size()) {
+            readmitLastInUse();
+        }
         if (servers.size() == 1) {
             return; // with a single server only the other replicas can provide the state
         }
@@ -165,6 +171,22 @@ public final class DirectoryStore implements AutoCloseable {
             } catch (LDAPException e) {
                 setAside(server, e);
             }
+        }
+    }
+
+    /**
+     * After an outage of every server, nothing else would bring one back. Nothing was written meanwhile, and
+     * the audit that called this compares the state with the other replicas.
+     */
+    private void readmitLastInUse() {
+        try {
+            // an empty server was recreated in the meantime: only the other replicas have the state
+            if (!lastInUse.dump(base).isEmpty()) {
+                stale.remove(lastInUse);
+                LOG.info("{} is back after an outage of every server", lastInUse.name());
+            }
+        } catch (LDAPException e) {
+            LOG.debug("{} is still out: {}", lastInUse.name(), e.getResultCode());
         }
     }
 

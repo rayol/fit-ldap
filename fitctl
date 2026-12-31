@@ -18,15 +18,15 @@ Operation
   status              state of the replicas, LDAP servers and gateways
   password            shows the initial administrator password (uid=admin,ou=people,BASE_DN)
   logs [SERVICE...]   follows the logs
-  rejuvenate [N...]   proactive recovery: recreates replica and LDAP server from scratch, one node at a time
+  rejuvenate [N...]   proactive recovery: recreates the nodes (replica and LDAP server) from scratch, one at a time
   bench               performance evaluation of the paper (tune with BENCH_CLIENTS, BENCH_SIZES,
                       BENCH_OPERATIONS, BENCH_RUNS and BENCH_ENTRIES)
 
 Intrusion demonstration
   attack N [lie|delay]   replica N starts forging or delaying replies
   tamper N               changes an entry straight in LDAP server N, bypassing the protocol
-  kill SERVICE           kills a container (replicaN, ldapN or gatewayN)
-  heal SERVICE           recreates the container in a sound state
+  kill SERVICE           kills the container of replicaN or gatewayN, or just the LDAP server of node N (ldapN)
+  heal SERVICE           undoes it: recreates the container, or starts the LDAP server again
 TEXT
 }
 
@@ -43,7 +43,7 @@ service() {
 value() { sed -n "s/^$1=//p" .env | tail -n 1; }
 
 # Runs inside the console, which already reaches every status port
-query() { docker compose exec -T web fit-ldap status "$@"; }
+query() { docker compose exec -T web /app/fit-ldap status "$@"; }
 
 init() {
     [ ! -e deploy ] || fail "deploy/ already holds an installation (use ./fitctl destroy to start over)"
@@ -69,7 +69,7 @@ destroy() {
     [ "$answer" = destroy ] || fail "nothing was deleted"
     docker compose down --volumes
     # volumes of vendors used before LDAP0..LDAP3 changed: their passwords would not match new keys
-    docker volume ls -q | grep '^fit-ldap_ldap[0-3]-' | xargs -r docker volume rm >/dev/null
+    docker volume ls -q | grep '^fit-ldap_node[0-3]-' | xargs -r docker volume rm >/dev/null
     rm -rf deploy
 }
 
@@ -81,10 +81,9 @@ rejuvenate() {
     for n; do
         echo "Rejuvenating node $n"
         volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' \
-            "$(docker compose ps -aq "ldap$n")")
-        docker compose rm -sf "replica$n" "ldap$n"
+            "$(docker compose ps -aq "replica$n")")
+        docker compose rm -sf "replica$n"
         docker volume rm "$volume" >/dev/null
-        docker compose up -d --wait "ldap$n"
         docker compose up -d --wait "replica$n"
         query --wait 600
     done
@@ -96,8 +95,24 @@ attack() {
     case "$mode" in lie|delay) ;; *) fail "unknown mode: $mode" ;; esac
     # only the replica under attack is recreated with the injector enabled
     FAULT_INJECTION=true docker compose up -d --no-deps --wait "replica$1"
-    docker compose exec -T "replica$1" sh -c "echo $mode > /tmp/fit/fault"
+    docker compose exec -T "replica$1" /app/fit-node attack "$mode"
     echo "Replica $1 will now $mode. Undo with ./fitctl heal replica$1"
+}
+
+kill_service() {
+    service "${1:-}"
+    case "$1" in
+        ldap*) docker compose exec -T "replica${1#ldap}" /app/fit-node ldap-stop ;;
+        *) docker compose kill "$1" ;;
+    esac
+}
+
+heal() {
+    service "${1:-}"
+    case "$1" in
+        ldap*) docker compose exec -T "replica${1#ldap}" /app/fit-node ldap-start ;;
+        *) docker compose up -d --no-deps --force-recreate --wait "$1" ;;
+    esac
 }
 
 tamper() {
@@ -123,8 +138,8 @@ case "$command" in
     bench) installed; docker compose run --rm -T bench ;;
     attack) installed; attack "$@" ;;
     tamper) installed; tamper "$@" ;;
-    kill) installed; service "${1:-}"; docker compose kill "$1" ;;
-    heal) installed; service "${1:-}"; docker compose up -d --no-deps --force-recreate --wait "$1" ;;
+    kill) installed; kill_service "$@" ;;
+    heal) installed; heal "$@" ;;
     ''|help|-h|--help) usage ;;
     *) usage >&2; exit 2 ;;
 esac

@@ -1,0 +1,88 @@
+#!/bin/sh
+# Runs a node: a BFT replica and its LDAP server in the same operating system, each as its own user, so that
+# breaking into the LDAP server does not give away the keys of the replica. Root only starts and stops them.
+#   fit-node               runs the node; the container ends when the replica does
+#   fit-node health        succeeds if both are answering
+#   fit-node ldap-stop     kills the LDAP server and keeps it down
+#   fit-node ldap-start    lets it run again and waits for it
+#   fit-node attack MODE   makes the replica misbehave (requires FAULT_INJECTION=true)
+set -eu
+RUN=/run/node
+LDAP_USER=10389
+: "${FIT_UID:=1000}" "${FIT_GID:=1000}"
+
+# both replace the current shell: call them in the background or in a subshell
+as_ldap() { exec setpriv --reuid=$LDAP_USER --regid=$LDAP_USER --clear-groups "$@"; }
+as_replica() { exec setpriv --reuid="$FIT_UID" --regid="$FIT_GID" --clear-groups "$@"; }
+
+open_port() {
+    if command -v bash >/dev/null; then bash -c "</dev/tcp/$1/$2" 2>/dev/null; else nc -z "$1" "$2"; fi
+}
+
+health() { open_port 127.0.0.1 8080 && open_port "$LDAP_HOST" 3389; }
+
+kill_ldap() {
+    for status in $(grep -l "^Uid:[[:space:]]*$LDAP_USER[[:space:]]" /proc/[0-9]*/status 2>/dev/null); do
+        pid=${status#/proc/}
+        kill "-$1" "${pid%/status}" 2>/dev/null || true
+    done
+}
+
+start_ldap() {
+    # only this node and its pair can reach the network of this address
+    address=$(getent hosts "$LDAP_HOST" | { read -r ip _ && echo "$ip"; } || true)
+    [ -n "$address" ] || { echo "$LDAP_HOST has no address yet"; return 0; }
+    (as_ldap env HOME=/data SECRETS=$RUN/ldap LISTEN="$address" sh /ldap/entrypoint.sh) &
+    ldap=$!
+}
+
+stop() {
+    trap '' TERM INT
+    # replica first, so that its last writes find the server up
+    kill "$replica" 2>/dev/null && wait "$replica" || true
+    if [ -n "$ldap" ] && kill "$ldap" 2>/dev/null; then wait "$ldap" || true; fi
+    exit 0
+}
+
+node() {
+    umask 077
+    mkdir -p $RUN/ldap $RUN/replica
+    chown "$FIT_UID:$FIT_GID" $RUN/replica
+    for name in $(as_replica ls /run/fit/ldap); do
+        (as_replica cat "/run/fit/ldap/$name") > "$RUN/ldap/$name"
+    done
+    chown -R $LDAP_USER:$LDAP_USER $RUN/ldap
+    chown $LDAP_USER:$LDAP_USER /data
+    umask 022
+
+    ldap=
+    start_ldap
+    (as_replica env SECRETS_DIR=/run/fit/replica LDAP_PASSWORD_FILE=/run/fit/replica/ldap-password \
+        SEED_FILE=/run/fit/seed.ldif WORK_DIR=$RUN/replica /app/fit-ldap replica) &
+    replica=$!
+    trap stop TERM INT
+    while kill -0 "$replica" 2>/dev/null; do
+        sleep 3 &
+        wait $! || true
+        if [ ! -e $RUN/ldap-down ] && { [ -z "$ldap" ] || ! kill -0 "$ldap" 2>/dev/null; }; then
+            echo "Starting the LDAP server again"
+            kill_ldap KILL
+            start_ldap
+        fi
+    done
+    echo "The replica has ended"
+    [ -z "$ldap" ] || { kill "$ldap" 2>/dev/null && wait "$ldap" || true; }
+    exit 1
+}
+
+case "${1:-}" in
+    '') node ;;
+    health) health ;;
+    ldap-stop) touch $RUN/ldap-down; kill_ldap KILL ;;
+    ldap-start)
+        rm -f $RUN/ldap-down
+        for _ in $(seq 300); do ! health || exit 0; sleep 1; done
+        echo "the LDAP server did not come back" >&2; exit 1 ;;
+    attack) (as_replica sh -c 'echo "$1" > "$2/fault"' sh "$2" $RUN/replica) ;;
+    *) echo "Unknown command: $1" >&2; exit 2 ;;
+esac

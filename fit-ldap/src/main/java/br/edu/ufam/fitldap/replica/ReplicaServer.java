@@ -259,8 +259,12 @@ public final class ReplicaServer extends DefaultSingleRecoverable implements Aut
                 Thread.sleep(random.nextLong(1_000, 1_000L * periodSeconds + 1_001));
                 while (!closed) {
                     boolean consistent = audit(audits);
-                    long pause = Math.max(1_000L * periodSeconds, AUDIT_COST_FACTOR * auditMillis);
-                    Thread.sleep(consistent ? pause : Math.min(pause, 5_000));
+                    long start = System.nanoTime();
+                    // checked again as it waits: audits of other replicas update the cost, and a single slow one
+                    // (for example while a server is being repaired) must not hold this replica for minutes
+                    while (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < pause(periodSeconds, consistent)) {
+                        Thread.sleep(500);
+                    }
                 }
             } catch (InterruptedException e) {
                 LOG.debug("Audit stopped");
@@ -268,6 +272,11 @@ public final class ReplicaServer extends DefaultSingleRecoverable implements Aut
         }, "auditor");
         auditor.setDaemon(true);
         auditor.start();
+    }
+
+    private long pause(int periodSeconds, boolean consistent) {
+        long pause = Math.max(1_000L * periodSeconds, AUDIT_COST_FACTOR * auditMillis);
+        return consistent ? pause : Math.min(pause, 5_000);
     }
 
     private boolean audit(BftClient audits) throws InterruptedException {

@@ -5,4 +5,5 @@
 !bft-smart/LICENSE
 !fit-ldap/pom.xml
 !fit-ldap/src/main
-!docker/app/fit-ldap
+!docker/node
+!docker/ldap

@@ -4,17 +4,19 @@ A fault- and intrusion-tolerant LDAP directory service. It implements the archit
 *FIT-LDAP: Um Serviço de Diretório Tolerante a Falhas e Intrusões* ("A Fault-Tolerant and Intrusion-Tolerant
 Directory Service", in Portuguese), with Docker containers in place of the virtual machines.
 
-To a client, it is an ordinary LDAP v3 server. Behind it, four replicas execute every operation in the same
-order, on four LDAP servers from different vendors, and a reply only goes out when at least three replicas
-agree. One replica and its LDAP server can be compromised without any client receiving a false reply.
+To a client, it is an ordinary LDAP v3 server. Behind it, four nodes execute every operation in the same order.
+As in the evaluation of the paper, each node is one operating system running a BFT replica and an LDAP server, and
+each has a different system and a different LDAP vendor. A reply only goes out when at least three replicas agree:
+one node can be compromised without any client receiving a false reply.
 
-```
-             gateway1 ─┐                ┌─ replica0 ─┬─ ldap0  OpenLDAP
- client ───►           ├── BFT-SMaRt ───┼─ replica1 ─┴─ ldap1  OpenDJ
-  LDAP       gateway2 ─┘                ├─ replica2 ─┬─ ldap2  ApacheDS
-                                        └─ replica3 ─┴─ ldap3  389 Directory Server
-             fG + 1 = 2                    3f + 1 = 4               3f + 1 = 4
-```
+![Architecture](docs/architecture.png)
+
+| Node | Operating system | LDAP server | JVM of the replica |
+|---|---|---|---|
+| `replica0` | Alpine | OpenLDAP | HotSpot |
+| `replica1` | Ubuntu | OpenDJ | OpenJ9 |
+| `replica2` | Amazon Linux | ApacheDS | Corretto |
+| `replica3` | openSUSE | 389 Directory Server | HotSpot |
 
 ## Usage
 
@@ -41,7 +43,7 @@ Configure both gateways in the clients (`URI ldaps://a ldaps://b:1636`): if one 
 other. Members of the group `cn=admins,ou=groups,BASE_DN` manage everything; everyone else reads the directory
 and changes only their own password and phone numbers.
 
-The options, such as suffix, ports, vendors, mandatory TLS and anonymous reads, are in `.env`, with comments.
+`ldap0` to `ldap3` name the LDAP servers inside the nodes. The options, such as suffix, ports, vendors, mandatory TLS and anonymous reads, are in `.env`, with comments.
 `BASE_DN` can only be chosen before `init`: copy `.env.example` to `.env`, edit it and run `init`.
 
 ## Seeing intrusion tolerance at work
@@ -53,17 +55,17 @@ Keep the console open at *Replicas* and, in another terminal:
 | `./fitctl attack 2 lie` | replica 2 accepts any password and forges search results; clients still receive the right result |
 | `./fitctl attack 2 delay` | replica 2 starts replying late |
 | `./fitctl tamper 1` | an intruder changes the administrator straight in the OpenDJ server; the next audit of replica 1 notices and repairs it |
-| `./fitctl kill ldap0` | replica 0 uses the alternative server |
-| `./fitctl kill replica3` | the service carries on with three replicas |
+| `./fitctl kill ldap0` | only the LDAP server of node 0 dies; replica 0 uses the alternative one, in node 1 |
+| `./fitctl kill replica3` | the whole node 3 goes down, with its LDAP server; the service carries on with three |
 | `./fitctl kill gateway1` | clients configured with both gateways carry on through the second |
 
 `./fitctl heal NAME` undoes each of them (`replica2`, `ldap0`, `gateway1`...). Do one at a time: the system
 tolerates **one** faulty replica, and two at once stop the service.
 
-`./fitctl rejuvenate` performs proactive recovery: one node at a time, it deletes the LDAP server and the
-replica, recreates both from the images and waits for the state to come back from the other replicas before
-moving on. Schedule it in cron to limit how long an undetected intruder can stay. The keys of the node do not
-change; if they may have leaked, reinstall.
+`./fitctl rejuvenate` performs proactive recovery: one node at a time, it deletes the container and its data,
+recreates it from the image and waits for the state to come back from the other replicas before moving on. Schedule
+it in cron to limit how long an undetected intruder can stay. The keys of the node do not change; if they may have
+leaked, reinstall.
 
 ## Performance evaluation
 
@@ -76,7 +78,8 @@ BENCH_ENTRIES=45000 ./fitctl bench > result.csv
 ```
 
 The paper compares scenarios with and without diversity. Choose the vendors in `LDAP0` to `LDAP3`, in `.env`,
-and run `./fitctl up` again. Each vendor has its own data volume. To replace all four in an installation that
+and run `./fitctl up` again. The operating system of the node goes with the vendor. Each vendor has its own data
+volume. To replace all four in an installation that
 holds data, replace one at a time and wait until `./fitctl status` shows every replica intact: a new server
 starts empty and is filled in by the other replicas.
 
@@ -92,8 +95,9 @@ environment.
 | Waiting for 2f+1 identical replies, with retransmission | [BftClient](fit-ldap/src/main/java/br/edu/ufam/fitldap/bft/BftClient.java) |
 | Deterministic, ordered SMR replica | [ReplicaServer](fit-ldap/src/main/java/br/edu/ufam/fitldap/replica/ReplicaServer.java) and [DirectoryStateMachine](fit-ldap/src/main/java/br/edu/ufam/fitldap/replica/DirectoryStateMachine.java) |
 | Default path and alternative path | [DirectoryStore](fit-ldap/src/main/java/br/edu/ufam/fitldap/replica/DirectoryStore.java) |
+| One replica and one LDAP server per system | [fit-node](docker/node/fit-node), which runs both in the same container |
 | LDAP server diversity | [docker/ldap](docker/ldap) and [Canonical](fit-ldap/src/main/java/br/edu/ufam/fitldap/replica/Canonical.java) |
-| Operating system diversity | replicas on Ubuntu, Alpine and Amazon Linux, with the HotSpot and OpenJ9 JVMs |
+| Operating system diversity | one system per node, in the [Dockerfile](docker/Dockerfile) |
 | Reactive recovery | periodic audit in `ReplicaServer` |
 | Proactive recovery | `./fitctl rejuvenate` |
 | Evaluation client | [Benchmark](fit-ldap/src/main/java/br/edu/ufam/fitldap/tools/Benchmark.java) |
@@ -105,6 +109,8 @@ The paper leaves some points open, which were settled as follows:
   format are decided in the replica, identically in all of them.
 - **Alternative servers are shared in pairs.** Replicas 0 and 1 use each other's server as the alternative, and
   so do 2 and 3. Each replica has its own branch in each server (`ou=rN,o=fit`), inaccessible to the other.
+- **Isolation inside the node.** The replica and the LDAP server share the system, but run as different users: the
+  LDAP server cannot read the keys of the replica. The LDAP port only answers in the node itself and in its pair.
 - **Audit.** Every `AUDIT_SECONDS`, each replica compares the digest of its state with the one voted by the
   others. If they differ, it installs the state confirmed by 2f+1 replicas.
 
@@ -118,15 +124,27 @@ with these changes:
 - Request signatures are always verified, including when requests arrive through the leader.
 - `ServerViewController.getReplicasWithout` modified a shared internal list, which intermittently blocked the
   return of a recovered replica.
+- A recreated replica no longer takes itself for up to date after a failed state transfer. The original could then
+  return without the state, the log or the current leader, and stop the service at the next fault. The transfer is
+  also retried at once when the replies disagree, and its timeout no longer grows until it overflows.
+- The empty batch that a new leader decides when it has no pending requests is logged like any other decision. The
+  original failed on it and left a gap in the state log of every replica, after which none could be recovered until
+  the next checkpoint. Empty batches proposed outside a leader change are refused.
+- A recovered replica drops the requests that the others had already executed, instead of waiting for them forever
+  and asking for one leader change after another.
 - The name of each replica is resolved again at each connection, because a recreated container may change IP.
 - Faster reconnection, without leaking a lock and without an exception when the channel does not exist yet;
   fewer threads per client.
 
 ## Security and limits
 
-- **f = 1.** The service tolerates one malicious replica, and a compromised LDAP server counts as a fault of the
-  replica that uses it. As servers are shared in pairs, compromising one of them may affect both replicas of the
-  pair while the second is on its alternative path.
+- **f = 1.** The service tolerates one malicious node: a compromised LDAP server counts as a fault of the replica
+  that uses it. As servers are shared in pairs, compromising one of them may affect both replicas of the pair while
+  the second is on its alternative path.
+- **One system per node.** Whoever breaks into the LDAP server and then gains root in the container also controls the
+  replica. Separate users make this harder, not impossible.
+- **Shared kernel.** Containers differ in system, libraries and programs, but all use the kernel of the host. For
+  different kernels, distribute the nodes over virtual or physical machines.
 - **A compromised gateway** sees the passwords that go through it and can reply whatever it likes to the clients
   connected to it. As in the paper, the client is ordinary LDAP and does not check the votes. The gateway cannot
   forge the agreement between replicas or impersonate another gateway.

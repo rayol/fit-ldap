@@ -321,9 +321,10 @@ public abstract class StateManager {
                         dt.resumeDecisionDelivery();
                         break;
                     } else {
-                        //ask for state
+                        // ask for state; lastCID stays as it is, because nothing has been installed yet:
+                        // otherwise, if the transfer fails and the group advances by one consensus, this
+                        // replica would take itself for up to date without state, log or regency
                         logger.info("Requesting state from other replicas");
-                        lastCID = cid + 1;
                         if (waitingCID == -1) {
                             waitingCID = cid;
                             requestState();

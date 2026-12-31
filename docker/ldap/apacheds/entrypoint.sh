@@ -1,7 +1,7 @@
 #!/bin/sh
 # ApacheDS with the suffix o=fit and a private branch for each replica whose password is in $SECRETS.
 set -eu
-: "${SECRETS:=/run/fit}" "${ADS_HOME:=/opt/apacheds}" "${DATA:=/data}" "${PORT:=3389}"
+: "${SECRETS:=/run/fit}" "${ADS_HOME:=/opt/apacheds}" "${DATA:=/data}" "${PORT:=3389}" "${LISTEN:=0.0.0.0}"
 export ADS_HOME
 SETUP_PORT=10389
 root_password=$(cat "$SECRETS/root-password")
@@ -29,7 +29,7 @@ configure() {
         -e 's/^ads-dsallowanonymousaccess: TRUE/ads-dsallowanonymousaccess: FALSE/' \
         -e 's/^ads-maxSizeLimit: 1000/ads-maxSizeLimit: 10000000/' \
         -e 's/^ads-maxTimeLimit: 15000/ads-maxTimeLimit: 600000/' \
-        -e "s/^ads-systemport: $SETUP_PORT\$/ads-systemport: $1/" \
+        -e "s/^ads-transportaddress: .*/ads-transportaddress: 127.0.0.1/" \
         > "$DATA/instance/conf/config.ldif"
 }
 
@@ -78,7 +78,7 @@ LDIF
 
 if [ ! -e "$DATA/ready" ]; then
     echo "Preparing ApacheDS"
-    configure $SETUP_PORT
+    configure
     run >"$DATA/setup.log" 2>&1 &
     pid=$!
     until ldap ldapsearch -w secret -b '' -s base >/dev/null 2>&1; do
@@ -99,5 +99,7 @@ if [ ! -e "$DATA/ready" ]; then
     grep -rl "^ads-systemport: $SETUP_PORT\$" "$DATA/instance/conf" | xargs sed -i "s/^ads-systemport: $SETUP_PORT\$/ads-systemport: $PORT/"
     touch "$DATA/ready"
 fi
+# the address may change whenever the container is recreated
+grep -rl '^ads-transportaddress:' "$DATA/instance/conf" | xargs sed -i "s/^ads-transportaddress: .*/ads-transportaddress: $LISTEN/"
 echo "ApacheDS is up"
 run

@@ -40,8 +40,15 @@ final class Cluster implements AutoCloseable {
     private final int[] serverPorts = new int[N];
     private final List<String> addresses = new ArrayList<>();
 
+    private final int checkpointPeriod;
+
     Cluster(Path home) throws Exception {
+        this(home, 50);
+    }
+
+    Cluster(Path home, int checkpointPeriod) throws Exception {
         this.home = home;
+        this.checkpointPeriod = checkpointPeriod;
         Provision.run(home.resolve("deploy"), N, 2, BASE, List.of("localhost"), ADMIN_PASSWORD);
         for (int i = 0; i < N; i++) {
             addresses.add("127.0.0.1:" + freePair());
@@ -99,7 +106,7 @@ final class Cluster implements AutoCloseable {
                 "SEED_FILE", home.resolve("deploy/public/seed.ldif").toString(),
                 "BIND_ADDRESS", "127.0.0.1", "STATUS_PORT", "0"));
         env.put("AUDIT_SECONDS", "2");
-        env.put("CHECKPOINT_PERIOD", "50");
+        env.put("CHECKPOINT_PERIOD", "" + checkpointPeriod);
         env.put("FAULT_INJECTION", "true");
         replicas[id] = ReplicaServer.start(new Config(env));
     }

@@ -55,8 +55,8 @@ public class StandardStateManager extends StateManager {
     private int replica;
     private ReentrantLock lockTimer = new ReentrantLock();
     private Timer stateTimer = null;
-    private final static long INIT_TIMEOUT = 40000;
-    private long timeout = INIT_TIMEOUT;
+    // constant: doubling it at each request overflows after some 50 attempts
+    private final static long REQUEST_TIMEOUT = 80000;
 
     @Override
     public void init(TOMLayer tomLayer, DeliveryThread dt) {
@@ -109,9 +109,11 @@ public class StandardStateManager extends StateManager {
             }
         };
 
+        if (stateTimer != null) {
+            stateTimer.cancel();
+        }
         stateTimer = new Timer("state timer");
-        timeout = timeout * 2;
-        stateTimer.schedule(stateTask, timeout);
+        stateTimer.schedule(stateTask, REQUEST_TIMEOUT);
     }
 
     @Override
@@ -332,13 +334,13 @@ public class StandardStateManager extends StateManager {
                         changeReplica();
                         reset();
                         requestState();
+                    } else if ((haveState == 0 && (SVController.getCurrentViewN() - SVController.getCurrentViewF()) <= getReplies())
+                            || getReplies() >= SVController.getCurrentViewN() - 1) {
+                        // the second condition covers replies that disagree on the regency, for example during
+                        // a leader change: everyone has replied, so there is nothing left to wait for
 
-                        if (stateTimer != null) {
-                            stateTimer.cancel();
-                        }
-                    } else if (haveState == 0 && (SVController.getCurrentViewN() - SVController.getCurrentViewF()) <= getReplies()) {
-
-                        logger.debug("Could not obtain the state, retrying");
+                        logger.info("Could not obtain the state (state {}, regencies {}, leaders {}, proof {}), retrying",
+                                haveState, senderRegencies, senderLeaders, currentProof != null);
                         reset();
                         if (stateTimer != null) {
                             stateTimer.cancel();

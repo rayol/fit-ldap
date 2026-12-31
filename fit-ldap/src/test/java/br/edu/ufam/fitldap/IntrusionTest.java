@@ -1,9 +1,15 @@
 package br.edu.ufam.fitldap;
 
+import bftsmart.tom.ReplicaContext;
+import bftsmart.tom.core.TOMLayer;
+import bftsmart.tom.leaderchange.LCMessage;
+import bftsmart.tom.server.defaultservices.DefaultSingleRecoverable;
+import bftsmart.tom.util.TOMUtil;
 import br.edu.ufam.fitldap.bft.BftClient;
 import br.edu.ufam.fitldap.bft.BftConfig;
 import br.edu.ufam.fitldap.bft.Envelope;
 import br.edu.ufam.fitldap.bft.Identities;
+import br.edu.ufam.fitldap.replica.ReplicaServer;
 import br.edu.ufam.fitldap.tools.Provision;
 import com.unboundid.ldap.sdk.*;
 import org.junit.jupiter.api.AfterEach;
@@ -11,10 +17,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectOutputStream;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.BooleanSupplier;
+import java.util.stream.IntStream;
 
 import static br.edu.ufam.fitldap.Cluster.ADMIN;
 import static br.edu.ufam.fitldap.Cluster.BASE;
@@ -97,6 +107,70 @@ class IntrusionTest {
             cluster.startServer(3);
             await("server up to date", () -> "Person hugo".equals(inBranch(3, 3, dn, "cn"))
                     && "Person hugo".equals(inBranch(3, 2, dn, "cn")));
+        }
+    }
+
+    @Test
+    void serviceReturnsAfterAnOutageOfEveryServer() throws Exception {
+        try (LDAPConnection admin = cluster.admin()) {
+            String dn = ProtocolTest.createUser(admin, "nina", "nina-password");
+            for (var server : cluster.servers) {
+                server.shutDown(true);
+            }
+            ProtocolTest.assertRefused(ResultCode.UNAVAILABLE, () -> admin.getEntry(dn));
+            for (var server : cluster.servers) {
+                server.startListening();
+            }
+            for (var replica : cluster.replicas) {
+                await("replica back", () -> replica.lastAudit().equals("intact"));
+            }
+            // the outage did not lose what had been written
+            assertEquals("Person nina", admin.getEntry(dn).getAttributeValue("cn"));
+            ProtocolTest.createUser(admin, "olga", "olga-password");
+        }
+    }
+
+    private TOMLayer order(int replica) {
+        try {
+            Field context = DefaultSingleRecoverable.class.getDeclaredField("replicaContext");
+            context.setAccessible(true);
+            return ((ReplicaContext) context.get(cluster.replicas[replica])).getSVController().getTOMLayer();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Such a change decides an empty batch, which used to leave a gap in the log sent to recovered replicas. */
+    @Test
+    void replicaReturnsAfterLeaderChangesWithoutRequests() throws Exception {
+        cluster.close();
+        cluster = new Cluster(home.resolve("without-checkpoints"), 5_000); // a checkpoint would hide the gap
+        ByteArrayOutputStream payload = new ByteArrayOutputStream();
+        try (ObjectOutputStream out = new ObjectOutputStream(payload)) {
+            out.writeBoolean(false); // no requests to relay
+        }
+        for (int regency = 1; regency <= 3; regency++) {
+            // f + 1 replicas ask for the change and the others join them
+            for (int sender = 0; sender < 2; sender++) {
+                int[] others = {1 - sender, 2, 3};
+                order(sender).getCommunication().send(others,
+                        new LCMessage(sender, TOMUtil.STOP, regency, payload.toByteArray()));
+            }
+            int expected = regency;
+            await("regency " + regency, () -> IntStream.range(0, Cluster.N)
+                    .allMatch(id -> order(id).getSynchronizer().getLCManager().getLastReg() == expected));
+            Thread.sleep(1_000);
+        }
+        try (LDAPConnection admin = cluster.admin()) {
+            cluster.replicas[3].close();
+            String dn = ProtocolTest.createUser(admin, "nina", "nina-password");
+            cluster.startReplica(3);
+            await("state transfer", () -> cluster.replicas[3].lastAudit().equals("intact"));
+            assertEquals("Person nina", inBranch(3, 3, "uid=nina,ou=people," + BASE, "cn"));
+            // now the recovered replica is needed to reach a quorum
+            cluster.replicas[0].close();
+            assertEquals("Person nina", admin.getEntry(dn).getAttributeValue("cn"));
+            ProtocolTest.createUser(admin, "otto", "otto-password");
         }
     }
 

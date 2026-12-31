@@ -1,4 +1,0 @@
-#!/bin/sh
-# Only BFT-SMaRt and JDK classes may be deserialized from the network.
-exec java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -XX:MaxRAMPercentage=70 '-Djdk.serialFilter=bftsmart.**;java.**;!*' \
-    -cp '/app/fit-ldap.jar:/app/lib/*' br.edu.ufam.fitldap.Main "$@"

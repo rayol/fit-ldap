@@ -1,7 +1,7 @@
 #!/bin/sh
 # OpenLDAP with the suffix o=fit and a private branch for each replica whose password is in $SECRETS.
 set -eu
-: "${SECRETS:=/run/fit}" "${DATA:=/data}" "${PORT:=3389}"
+: "${SECRETS:=/run/fit}" "${DATA:=/data}" "${PORT:=3389}" "${LISTEN:=0.0.0.0}"
 umask 077
 # slapd allocates one slot per descriptor allowed, and Docker may allow a billion of them
 ulimit -n 4096
@@ -51,4 +51,4 @@ access to dn.subtree=\"ou=$name,o=fit\" by dn.exact=\"cn=$replica,o=fit\" write 
 fi
 echo "OpenLDAP is up"
 # -d keeps slapd in the foreground
-exec slapd -d "${LOG_LEVEL:-0}" -f "$DATA/slapd.conf" -h "ldap://:$PORT/"
+exec slapd -d "${LOG_LEVEL:-0}" -f "$DATA/slapd.conf" -h "ldap://$LISTEN:$PORT/"

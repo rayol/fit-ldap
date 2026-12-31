@@ -365,9 +365,11 @@ public class ClientsManager {
             clearPendingRequests(clientData);
         }
 
-        if ((clientData.getLastMessageReceived() == -1) || //first message received or new session (see above)
+        //FIT-LDAP: the sequence may already have been executed by the others before a state transfer
+        if (request.getSequence() > clientData.getLastMessageDelivered() &&
+                ((clientData.getLastMessageReceived() == -1) || //first message received or new session (see above)
                 (clientData.getLastMessageReceived() + 1 == request.getSequence()) || //message received is the expected
-                ((request.getSequence() > clientData.getLastMessageReceived()) && !fromClient)) {
+                ((request.getSequence() > clientData.getLastMessageReceived()) && !fromClient))) {
 
             //enforce the "external validity" property, i.e, verify if the
             //requests are valid in accordance to the application semantics
@@ -416,7 +418,7 @@ public class ClientsManager {
             }
         } else {
             //I will not put this message on the pending requests list
-            if (clientData.getLastMessageReceived() >= request.getSequence()) {
+            if (Math.max(clientData.getLastMessageReceived(), clientData.getLastMessageDelivered()) >= request.getSequence()) {
                 //I already have/had this message
                 
                 //send reply if it is available
@@ -622,6 +624,26 @@ public class ClientsManager {
 
             clientData.clientLock.lock();
             clientData.addToReplyStore(reply);
+            // FIT-LDAP: requests executed by the others before the state was taken will never be ordered
+            // again; left pending, they would time out and make this replica ask for a leader change forever
+            for (TOMMessage pending : new ArrayList<>(clientData.getPendingRequests())) {
+                if (pending.getSession() == reply.getSession() && pending.getSequence() <= reply.getSequence()) {
+                    if (timer != null) {
+                        timer.unwatch(pending);
+                    }
+                    clientData.getPendingRequests().remove(pending);
+                }
+            }
+            if (clientData.getSession() == -1) { // nothing received from this client yet
+                clientData.setSession(reply.getSession());
+            }
+            if (clientData.getSession() == reply.getSession()) {
+                clientData.setLastMessageDelivered(Math.max(clientData.getLastMessageDelivered(), reply.getSequence()));
+                if (clientData.getLastMessageReceived() <= clientData.getLastMessageDelivered()) {
+                    // the messages in between were not received here, so the next one is taken as the first
+                    clientData.setLastMessageReceived(-1);
+                }
+            }
             clientData.clientLock.unlock();
 
             int[] target = {client};

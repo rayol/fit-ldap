@@ -366,7 +366,21 @@ public abstract class DefaultSingleRecoverable implements Recoverable, SingleExe
 
     @Override
     public void noOp(int CID, byte[][] operations, MessageContext[] msgCtx) {
-         
+
+        if (operations.length == 0) { // empty batch: a single context, only with the proof of the decision
+            if (CID > 0 && CID % checkpointPeriod == 0) {
+                stateLock.lock();
+                byte[] snapshot = getSnapshot();
+                stateLock.unlock();
+                saveState(snapshot, CID);
+            } else {
+                logLock.lock();
+                getLog().addMessageBatch(operations, msgCtx, CID);
+                logLock.unlock();
+            }
+            getStateManager().setLastCID(CID);
+            return;
+        }
         for (int i = 0; i < msgCtx.length; i++) {
             executeOrdered(operations[i], msgCtx[i], true);
         }

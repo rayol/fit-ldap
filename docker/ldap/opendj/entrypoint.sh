@@ -1,7 +1,7 @@
 #!/bin/sh
 # OpenDJ with the suffix o=fit and a private branch for each replica whose password is in $SECRETS.
 set -eu
-: "${SECRETS:=/run/fit}" "${DJ_DIST:=/opt/opendj}" "${DATA:=/data}" "${PORT:=3389}" "${ADMIN_PORT:=4444}"
+: "${SECRETS:=/run/fit}" "${DJ_DIST:=/opt/opendj}" "${DATA:=/data}" "${PORT:=3389}" "${LISTEN:=0.0.0.0}" "${ADMIN_PORT:=4444}"
 export OPENDJ_JAVA_ARGS="${JAVA_OPTS:--Xmx512m}"
 HOME_DIR=$DATA/opendj
 
@@ -52,5 +52,13 @@ if [ ! -e "$DATA/ready" ]; then
     rm "$DATA/tree.ldif"
     touch "$DATA/ready"
 fi
+# the address may change whenever the container is recreated; the administration port stays local
+awk -v listen="$LISTEN" '
+    /^dn:/ { address = ($0 ~ /^dn: cn=LDAP Connection Handler,/) ? listen : "127.0.0.1" }
+    /^ds-cfg-listen-address:/ { print "ds-cfg-listen-address: " address; next }
+    { print }
+' "$HOME_DIR/config/config.ldif" > "$DATA/config.new"
+cat "$DATA/config.new" > "$HOME_DIR/config/config.ldif"
+rm "$DATA/config.new"
 echo "OpenDJ is up"
 exec "$HOME_DIR/bin/start-ds" --nodetach --quiet

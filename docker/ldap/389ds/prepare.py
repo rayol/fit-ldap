@@ -1,6 +1,7 @@
 """Creates in 389 Directory Server the suffix o=fit and a private branch for each replica with a password in $SECRETS."""
 import glob
 import os
+import signal
 import sys
 import time
 
@@ -90,7 +91,7 @@ def main():
         pass
 
 
-if not os.path.exists(READY):
-    print('Preparing 389DS', flush=True)
-    main()
-print('389DS is up', flush=True)
+server = os.getppid()  # entrypoint.sh, replaced by dscontainer
+print('Preparing 389DS', flush=True)
+main()
+os.kill(server, signal.SIGTERM)
