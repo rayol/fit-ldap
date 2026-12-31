@@ -1,0 +1,8 @@
+*
+!pom.xml
+!bft-smart/pom.xml
+!bft-smart/src
+!bft-smart/LICENSE
+!fit-ldap/pom.xml
+!fit-ldap/src/main
+!docker/app/fit-ldap

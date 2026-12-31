@@ -1,0 +1,8 @@
+<configuration>
+  <appender name="OUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder><pattern>%d{HH:mm:ss.SSS} %-5level %logger{0} - %msg%n%ex{3}</pattern></encoder>
+  </appender>
+  <logger name="br.edu.ufam.fitldap" level="${LOG_LEVEL:-INFO}"/>
+  <logger name="io.netty.bootstrap" level="ERROR"/>
+  <root level="${BFT_LOG_LEVEL:-WARN}"><appender-ref ref="OUT"/></root>
+</configuration>

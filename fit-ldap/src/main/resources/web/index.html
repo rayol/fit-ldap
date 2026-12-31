@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FIT-LDAP</title>
+<style>
+:root { color-scheme: light dark; --bg: #f6f7f8; --panel: #fff; --text: #1b2126; --muted: #5d6871; --line: #d9dee2;
+  --accent: #0b6e63; --on-accent: #fff; --ok: #1c7a3f; --warn: #9a5b00; --bad: #b3261e; }
+@media (prefers-color-scheme: dark) { :root { --bg: #14181b; --panel: #1c2226; --text: #e6eaed; --muted: #9aa6af;
+  --line: #333c43; --accent: #55c2b3; --on-accent: #0c1f1c; --ok: #6fce8f; --warn: #e8b05c; --bad: #f2918a; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+[hidden] { display: none !important; }
+header { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; padding: 10px 24px; background: var(--panel);
+  border-bottom: 1px solid var(--line); }
+header strong { font-size: 17px; }
+nav { display: flex; flex-wrap: wrap; gap: 2px; flex: 1; }
+nav button { border: 0; background: none; color: var(--muted); padding: 8px 12px; }
+nav button[aria-current=page] { color: var(--accent); font-weight: 600; box-shadow: inset 0 -2px var(--accent); }
+main { max-width: 1080px; margin: 0 auto; padding: 24px; }
+h1 { font-size: 22px; margin: 0; } h2 { font-size: 16px; margin: 24px 0 8px; }
+p { margin: 6px 0; } .muted { color: var(--muted); }
+.bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 16px; }
+.bar h1 { margin-right: auto; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.danger { color: var(--bad); }
+button.link { border: 0; background: none; padding: 0; color: var(--accent); text-align: left; overflow-wrap: anywhere; }
+button.link:hover { text-decoration: underline; }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input, textarea { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
+.bar input { width: 260px; max-width: 100%; }
+label { display: block; margin: 12px 0; font-weight: 600; } label input, label textarea { font-weight: 400; margin-top: 4px; }
+label small { display: block; font-weight: 400; color: var(--muted); }
+.scroll { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; } th { color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
+td { overflow-wrap: anywhere; } td:first-child { min-width: 90px; } code { font: 13px/1.5 ui-monospace, monospace; }
+.empty { padding: 28px; text-align: center; color: var(--muted); }
+#login { max-width: 360px; margin: 12vh auto; padding: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+#login button { width: 100%; margin-top: 8px; }
+.error { color: var(--bad); } .ok { color: var(--ok); } .warn { color: var(--warn); }
+dialog { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 10px; padding: 24px;
+  background: var(--panel); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog h2 { margin-top: 0; font-size: 18px; }
+.actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+#toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg);
+  padding: 10px 18px; border-radius: 8px; }
+@media (max-width: 640px) { header { justify-content: space-between; } nav { order: 1; flex-basis: 100%; } nav button { padding: 8px; }
+  main { padding: 16px; } .bar h1 { flex-basis: 100%; } }
+.path { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<form id="login" hidden>
+  <h1>FIT-LDAP</h1>
+  <p class="muted">Intrusion-tolerant directory service</p>
+  <label>Username<input name="user" autocomplete="username" required autofocus></label>
+  <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+  <p class="error" role="alert"></p>
+  <button class="primary">Sign in</button>
+</form>
+<div id="app" hidden>
+  <header>
+    <strong>FIT-LDAP</strong>
+    <nav>
+      <button data-view="people">People</button>
+      <button data-view="groups">Groups</button>
+      <button data-view="tree">Directory</button>
+      <button data-view="cluster">Replicas</button>
+      <button data-view="account">My account</button>
+    </nav>
+    <button id="logout">Sign out</button>
+  </header>
+  <main id="view"></main>
+</div>
+<dialog id="dialog"></dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+const $ = selector => document.querySelector(selector);
+let me = null, timer = null, drawing = 0;
+
+// Everything shown comes from the directory, so it only enters the page as text, never as HTML.
+function el(tag, properties, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(properties || {})) {
+    if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
+    else if (name in node) node[name] = value;
+    else node.setAttribute(name, value);
+  }
+  node.append(...children.flat().filter(child => child != null && child !== false));
+  return node;
+}
+
+async function api(path, body = {}) {
+  let reply;
+  try {
+    reply = await fetch('/api/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  } catch {
+    throw new Error('The console did not respond. Check your connection.');
+  }
+  const result = await reply.json();
+  if (reply.status === 401 && path !== 'login') { showLogin(result.error); throw new Error(result.error); }
+  if (!reply.ok) throw new Error(result.error);
+  return result;
+}
+
+const search = (base, scope, filter, term) => api('search', {base, scope, filter, term});
+const first = (entry, name) => (entry.attributes[name] || [''])[0];
+const escapeFilter = text => [...new TextEncoder().encode(text)]
+  .map(b => b < 0x21 || b > 0x7e || '()*\\'.includes(String.fromCharCode(b)) ? '\\' + b.toString(16).padStart(2, '0') : String.fromCharCode(b)).join('');
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+// "ou=a\,b,dc=x" splits only at the second comma
+const splitDn = dn => dn.match(/(?:\\.|[^,\\])+/g) || [];
+const shortName = dn => splitDn(dn)[0].replace(/^[^=]*=/, '').replace(/\\(.)/g, '$1');
+
+function toast(message) {
+  $('#toast').textContent = message;
+  $('#toast').hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => $('#toast').hidden = true, 4000);
+}
+
+/** fields: {name, label, hint, value, type, required}; submit receives {name: text}. */
+function ask(title, fields, action, submit, text) {
+  const dialog = $('#dialog');
+  const error = el('p', {className: 'error', role: 'alert'});
+  const button = el('button', {className: 'primary'}, action);
+  const inputs = fields.map(field => {
+    const input = field.type === 'lines'
+      ? el('textarea', {rows: 4, value: field.value || ''})
+      : el('input', {type: field.type || 'text', value: field.value || '', autocomplete: field.type === 'password' ? 'new-password' : 'off'});
+    input.name = field.name;
+    input.required = !!field.required;
+    return el('label', {}, field.label, input, field.hint && el('small', {}, field.hint));
+  });
+  const form = el('form', {onsubmit: async event => {
+    event.preventDefault();
+    button.disabled = true;
+    error.textContent = '';
+    try {
+      await submit(Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, String(v)])));
+      dialog.close();
+    } catch (e) {
+      error.textContent = e.message;
+    } finally {
+      button.disabled = false;
+    }
+  }}, el('h2', {}, title), text && el('p', {}, text), inputs, error,
+    el('div', {className: 'actions'}, el('button', {type: 'button', onclick: () => dialog.close()}, 'Cancel'), button));
+  dialog.replaceChildren(form);
+  dialog.showModal();
+}
+
+const lines = text => text.split('\n').map(line => line.trim()).filter(Boolean);
+
+function table(headers, rows, empty) {
+  if (!rows.length) return el('div', {className: 'scroll'}, el('p', {className: 'empty'}, empty));
+  return el('div', {className: 'scroll'}, el('table', {},
+    el('thead', {}, el('tr', {}, headers.map(h => el('th', {scope: 'col'}, h)))),
+    el('tbody', {}, rows.map(cells => el('tr', {}, cells.map(cell => el('td', {}, cell)))))));
+}
+
+const truncated = result => result.truncated && el('p', {className: 'warn'}, 'Only the first 500 results are shown. Refine the search.');
+
+function searchBox(redraw) {
+  const input = el('input', {type: 'search', placeholder: 'Search', 'aria-label': 'Search', oninput: () => {
+    clearTimeout(input.timer);
+    input.timer = setTimeout(() => redraw(input.value), 250);
+  }});
+  return input;
+}
+
+/** Page with a title, controls, and a list that is reloaded when the search changes. */
+async function listing(view, title, controls, load) {
+  const list = el('div');
+  let latest = 0;
+  const redraw = async term => {
+    const turn = ++latest;
+    const content = await load(term).catch(e => [el('p', {className: 'error'}, e.message)]);
+    if (turn === latest) list.replaceChildren(...content.filter(Boolean));
+  };
+  view.replaceChildren(el('div', {className: 'bar'}, el('h1', {}, title), searchBox(redraw), controls), list);
+  await redraw('');
+}
+
+// ------------------------------------------------------------------ people
+
+const PERSON = [['uid', 'Username'], ['cn', 'Full name'], ['sn', 'Last name'], ['mail', 'Email'], ['telephoneNumber', 'Phone']];
+
+const views = {};
+
+views.people = view => listing(view, 'People',
+  me.admin && el('button', {className: 'primary', onclick: newPerson}, 'New person'), async term => {
+    const result = await search(me.base, 'sub', '(objectClass=inetOrgPerson)', term);
+    return [truncated(result), table(['Username', 'Name', 'Email', 'Phone'], result.entries.map(person => [
+      el('button', {className: 'link', onclick: () => openEntry(person.dn)}, first(person, 'uid') || shortName(person.dn)),
+      first(person, 'cn'), (person.attributes.mail || []).join(', '), (person.attributes.telephoneNumber || []).join(', ')]),
+      term ? 'No people found.' : 'No people yet.')];
+  });
+
+function newPerson() {
+  ask('New person', [...PERSON.map(([name, label]) => ({name, label, required: ['uid', 'cn', 'sn'].includes(name),
+      type: name === 'mail' ? 'email' : 'text'})),
+    {name: 'password', label: 'Initial password', type: 'password', required: true, hint: 'At least 8 characters'}],
+  'Create', async values => {
+    if (values.password.length < 8) throw new Error('The password needs at least 8 characters.');
+    const attributes = {objectClass: ['inetOrgPerson'], userPassword: [values.password]};
+    for (const [name] of PERSON) attributes[name] = [values[name]];
+    await api('add', {parent: 'ou=people,' + me.base, rdnType: 'uid', rdnValue: values.uid, attributes});
+    toast('Person created');
+    show('people');
+  });
+}
+
+// ------------------------------------------------------------------ groups
+
+views.groups = view => listing(view, 'Groups',
+  me.admin && el('button', {className: 'primary', onclick: newGroup}, 'New group'), async term => {
+    const result = await search(me.base, 'sub', '(objectClass=groupOfNames)', term);
+    return [truncated(result), table(['Group', 'Description', 'Members'], result.entries.map(group => [
+      el('button', {className: 'link', onclick: () => openEntry(group.dn)}, first(group, 'cn')),
+      first(group, 'description'), (group.attributes.member || []).map(shortName).join(', ')]),
+      term ? 'No groups found.' : 'No groups yet.')];
+  });
+
+const MEMBERS_HINT = 'One per line: username or full DN. A group needs at least one member.';
+
+async function memberDns(text) {
+  const result = [];
+  for (const line of lines(text)) {
+    if (line.includes('=')) { result.push(line); continue; }
+    const found = await search(me.base, 'sub', '(uid=' + escapeFilter(line) + ')');
+    if (found.entries.length !== 1) throw new Error('User not found: ' + line);
+    result.push(found.entries[0].dn);
+  }
+  if (!result.length) throw new Error('Enter at least one member.');
+  return result;
+}
+
+function newGroup() {
+  ask('New group', [{name: 'cn', label: 'Name', required: true}, {name: 'description', label: 'Description'},
+    {name: 'member', label: 'Members', type: 'lines', required: true, hint: MEMBERS_HINT}], 'Create', async values => {
+    const attributes = {objectClass: ['groupOfNames'], cn: [values.cn], description: [values.description], member: await memberDns(values.member)};
+    await api('add', {parent: 'ou=groups,' + me.base, rdnType: 'cn', rdnValue: values.cn, attributes});
+    toast('Group created');
+    show('groups');
+  });
+}
+
+// ------------------------------------------------------------------ tree and entry
+
+const openEntry = dn => show('tree', dn);
+
+views.tree = async (view, dn = me.base) => {
+  const [self, children] = await Promise.all([search(dn, 'base', '(objectClass=*)'), search(dn, 'one', '(objectClass=*)')]);
+  const entry = self.entries[0];
+  const parts = splitDn(dn), depth = splitDn(me.base).length;
+  const path = parts.slice(0, parts.length - depth + 1).map((part, i) => {
+    const target = parts.slice(i).join(',');
+    return el('button', {className: 'link', onclick: () => openEntry(target)}, i === parts.length - depth ? me.base : part);
+  }).reverse().flatMap((node, i) => i ? ['›', node] : [node]);
+  const classes = entry.attributes.objectClass || [];
+  const person = classes.includes('inetOrgPerson'), group = classes.includes('groupOfNames');
+  const isMe = same(entry.dn, me.dn);
+  view.replaceChildren(
+    el('div', {className: 'path'}, path),
+    el('div', {className: 'bar'}, el('h1', {}, shortName(entry.dn)),
+      me.admin && !person && !group && el('button', {onclick: () => newUnit(entry.dn)}, 'New unit'),
+      me.admin && el('button', {onclick: () => editEntry(entry)}, 'Edit'),
+      me.admin && person && el('button', {onclick: () => resetPassword(entry.dn)}, 'Reset password'),
+      me.admin && !isMe && !same(entry.dn, me.base) && el('button', {className: 'danger', onclick: () => removeEntry(entry, parts.slice(1).join(','))}, 'Delete')),
+    el('p', {}, el('code', {}, entry.dn)),
+    table(['Attribute', 'Value'], Object.entries(entry.attributes).map(([name, values]) => [name,
+      values.map(value => el('div', {}, name === 'member' ? el('button', {className: 'link', onclick: () => openEntry(value)}, value)
+        : name === 'jpegPhoto' ? '(image)' : value))])),
+    ...(person || group) && !children.entries.length ? [] : [el('h2', {}, 'Below this entry'),
+    truncated(children) || '',
+    table(['Name', 'Type'], children.entries.map(child => [
+      el('button', {className: 'link', onclick: () => openEntry(child.dn)}, splitDn(child.dn)[0]),
+      (child.attributes.objectClass || []).filter(c => c !== 'top').join(', ')]), 'No entries.')]);
+};
+
+function newUnit(parent) {
+  ask('New organizational unit', [{name: 'ou', label: 'Name', required: true}, {name: 'description', label: 'Description'}], 'Create', async values => {
+    await api('add', {parent, rdnType: 'ou', rdnValue: values.ou,
+      attributes: {objectClass: ['organizationalUnit'], ou: [values.ou], description: [values.description]}});
+    toast('Unit created');
+    openEntry(parent);
+  });
+}
+
+function editEntry(entry) {
+  const classes = entry.attributes.objectClass || [];
+  const rdn = splitDn(entry.dn)[0].split('=')[0].toLowerCase();
+  const names = new Set(Object.keys(entry.attributes));
+  const extra = classes.includes('inetOrgPerson') ? ['mail', 'telephoneNumber', 'mobile', 'title', 'description'] : ['description'];
+  extra.forEach(name => names.add(name));
+  const labels = Object.fromEntries([...PERSON, ['mobile', 'Mobile'], ['title', 'Job title'], ['description', 'Description'], ['member', 'Members']]);
+  const fields = [...names].filter(name => name !== 'objectClass' && name !== 'jpegPhoto' && name.toLowerCase() !== rdn)
+    .map(name => ({name, label: labels[name] || name, type: 'lines', value: (entry.attributes[name] || []).join('\n'),
+      hint: name === 'member' ? MEMBERS_HINT : 'One value per line'}));
+  ask('Edit ' + shortName(entry.dn), fields, 'Save', async values => {
+    const attributes = {};
+    for (const {name, value} of fields) {
+      const text = values[name].replace(/\r/g, '');
+      if (text !== value) attributes[name] = name === 'member' ? await memberDns(text) : lines(text);
+    }
+    if (Object.keys(attributes).length) await api('modify', {dn: entry.dn, attributes});
+    toast('Changes saved');
+    openEntry(entry.dn);
+  });
+}
+
+function removeEntry(entry, parent) {
+  ask('Delete ' + shortName(entry.dn) + '?', [], 'Delete', async () => {
+    const groups = await search(me.base, 'sub', '(member=' + escapeFilter(entry.dn) + ')');
+    const alone = groups.entries.find(group => group.attributes.member.length === 1);
+    if (alone) throw new Error('This is the only member of group ' + first(alone, 'cn') + '. Change its members or delete the group first.');
+    for (const group of groups.entries) {
+      await api('modify', {dn: group.dn, attributes: {member: group.attributes.member.filter(dn => !same(dn, entry.dn))}});
+    }
+    await api('delete', {dn: entry.dn});
+    toast('Entry deleted');
+    openEntry(parent);
+  }, 'The entry is also removed from its groups. This cannot be undone.');
+}
+
+function resetPassword(dn) {
+  ask('Reset password of ' + shortName(dn), [{name: 'fresh', label: 'New password', type: 'password', required: true, hint: 'At least 8 characters'}],
+    'Reset', async values => { await api('password', {dn, new: values.fresh}); toast('Password reset'); });
+}
+
+// ------------------------------------------------------------------ account
+
+views.account = async view => {
+  const entry = (await search(me.dn, 'base', '(objectClass=*)')).entries[0];
+  const contact = ['telephoneNumber', 'mobile'];
+  view.replaceChildren(
+    el('div', {className: 'bar'}, el('h1', {}, first(entry, 'cn')),
+      el('button', {onclick: () => ask('Edit contact details', contact.map((name, i) => ({name, label: ['Phone', 'Mobile'][i], value: first(entry, name)})), 'Save', async values => {
+        await api('modify', {dn: me.dn, attributes: Object.fromEntries(contact.map(name => [name, [values[name]]]))});
+        toast('Contact details updated');
+        show('account');
+      })}, 'Edit contact details'),
+      el('button', {className: 'primary', onclick: () => ask('Change password', [
+        {name: 'old', label: 'Current password', type: 'password', required: true},
+        {name: 'fresh', label: 'New password', type: 'password', required: true, hint: 'At least 8 characters'},
+        {name: 'again', label: 'Repeat the new password', type: 'password', required: true}], 'Change', async values => {
+        if (values.fresh !== values.again) throw new Error('The new passwords do not match.');
+        await api('password', {dn: me.dn, old: values.old, new: values.fresh});
+        toast('Password changed');
+      })}, 'Change password')),
+    table(['Attribute', 'Value'], Object.entries(entry.attributes).filter(([name]) => name !== 'objectClass').map(([name, values]) =>
+      [name, name === 'jpegPhoto' ? '(image)' : values.join(', ')])));
+};
+
+// ------------------------------------------------------------------ cluster
+
+views.cluster = async view => {
+  const {nodes, gateway, time} = await api('status');
+  const replicas = nodes.filter(node => node.node.startsWith('replica')), gateways = nodes.filter(node => !node.node.startsWith('replica'));
+  const sound = replicas.filter(node => node.status && node.status.audit === 'intact' && !node.status.fault).length;
+  const f = Math.floor((replicas.length - 1) / 3), needed = replicas.length - f;
+  const aside = replicas.some(node => node.status && node.status.servers.some(server => !server.healthy));
+  const summary = sound === replicas.length && aside ? ['warn', 'An LDAP server has been set aside; its replicas are using the alternative path.']
+    : sound === replicas.length ? ['ok', 'All replicas are intact.']
+    : sound >= needed ? ['warn', 'The service is still correct, but without full margin for further faults.']
+    : ['error', 'Fewer intact replicas than the quorum requires.'];
+  const down = () => [el('span', {className: 'error'}, 'no response')];
+  view.replaceChildren(
+    el('div', {className: 'bar'}, el('h1', {}, 'Replicas')),
+    el('p', {className: summary[0]}, `${sound} of ${replicas.length} intact. ${summary[1]}`),
+    el('p', {className: 'muted'}, `Tolerates ${f} arbitrarily faulty replica; every reply requires ${needed} matching votes. `
+      + 'This page shows what each node says about itself.'),
+    table(['Node', 'Audit', 'LDAP servers', 'State', 'Requests', 'Recoveries', 'Runtime'], replicas.map(({node, status}) =>
+      !status ? [node, down(), '', '', '', '', ''] : [node,
+        [el('span', {className: status.audit === 'intact' && !status.fault ? 'ok' : 'warn'}, status.audit),
+          status.auditAt ? el('div', {className: 'muted'}, `${Math.max(0, Math.round((time - status.auditAt) / 1000))} s ago`) : null,
+          status.fault ? el('div', {className: 'error'}, 'injected fault: ' + status.fault) : null].filter(Boolean),
+        status.servers.map(server => el('div', {className: server.healthy ? '' : 'error'}, server.name + (server.healthy ? '' : ' (set aside)'))),
+        el('code', {}, status.digest), String(status.executed), String(status.recoveries), status.runtime])),
+    el('h2', {}, 'Gateways'),
+    table(['Node', 'Served', 'Failed', 'Refused by firewall', 'Connections'], gateways.map(({node, status}) =>
+      !status ? [node, down(), '', '', ''] : [node + (node === gateway ? ' (used by this console)' : ''),
+        String(status.served), String(status.failed), String(status.refused), String(status.connections)])));
+  timer = setTimeout(() => show('cluster'), 5000);
+};
+
+// ------------------------------------------------------------------ navigation
+
+async function show(name, argument) {
+  clearTimeout(timer);
+  const turn = ++drawing;
+  document.querySelectorAll('nav button').forEach(button =>
+    button.dataset.view === name ? button.setAttribute('aria-current', 'page') : button.removeAttribute('aria-current'));
+  // drawn aside, so that a slow reply never replaces a newer view
+  const view = el('main', {id: 'view'});
+  try {
+    await views[name](view, argument);
+  } catch (e) {
+    if (!me) return;
+    view.replaceChildren(el('p', {className: 'error'}, e.message), el('button', {onclick: () => show(name, argument)}, 'Try again'));
+  }
+  if (turn === drawing && me) $('#view').replaceWith(view);
+  else clearTimeout(timer);
+}
+
+function showLogin(message = '') {
+  me = null;
+  clearTimeout(timer);
+  if ($('#dialog').open) $('#dialog').close();
+  $('#app').hidden = true;
+  $('#login').hidden = false;
+  $('#login .error').textContent = message;
+}
+
+async function enter() {
+  me = await api('me');
+  $('#login').hidden = true;
+  $('#login').reset();
+  $('#app').hidden = false;
+  await show('people');
+}
+
+$('#login').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = $('#login button');
+  button.disabled = true;
+  $('#login .error').textContent = '';
+  try {
+    await api('login', Object.fromEntries(new FormData(event.target)));
+    await enter();
+  } catch (e) {
+    $('#login .error').textContent = e.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+$('#logout').addEventListener('click', async () => { await api('logout').catch(() => {}); showLogin(); });
+document.querySelectorAll('nav button').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
+enter().catch(() => showLogin());
+</script>
+</body>
+</html>

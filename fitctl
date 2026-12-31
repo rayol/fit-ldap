@@ -1,0 +1,130 @@
+#!/bin/sh
+# Operates a containerised FIT-LDAP installation.
+set -eu
+cd "$(dirname "$0")"
+
+usage() {
+    cat <<'TEXT'
+Usage: ./fitctl COMMAND
+
+Installation
+  init [NAMES]        generates keys, passwords and .env; NAMES are the addresses of the gateways,
+                      comma-separated, to put in the TLS certificate (default: localhost,127.0.0.1)
+  up                  builds the images and starts every container
+  down                stops everything, keeping the data
+  destroy             stops everything and deletes the data and the keys (asks for confirmation)
+
+Operation
+  status              state of the replicas, LDAP servers and gateways
+  password            shows the initial administrator password (uid=admin,ou=people,BASE_DN)
+  logs [SERVICE...]   follows the logs
+  rejuvenate [N...]   proactive recovery: recreates replica and LDAP server from scratch, one node at a time
+  bench               performance evaluation of the paper (tune with BENCH_CLIENTS, BENCH_SIZES,
+                      BENCH_OPERATIONS, BENCH_RUNS and BENCH_ENTRIES)
+
+Intrusion demonstration
+  attack N [lie|delay]   replica N starts forging or delaying replies
+  tamper N               changes an entry straight in LDAP server N, bypassing the protocol
+  kill SERVICE           kills a container (replicaN, ldapN or gatewayN)
+  heal SERVICE           recreates the container in a sound state
+TEXT
+}
+
+fail() { echo "fitctl: $*" >&2; exit 1; }
+
+installed() { [ -f .env ] && [ -d deploy/public ] || fail 'run "./fitctl init" first'; }
+
+number() { case "${1:-}" in [0-3]) ;; *) fail "give the number of the replica, from 0 to 3" ;; esac; }
+
+service() {
+    case "${1:-}" in replica[0-3]|ldap[0-3]|gateway[12]|web) ;; *) fail "unknown service: ${1:-}" ;; esac
+}
+
+value() { sed -n "s/^$1=//p" .env | tail -n 1; }
+
+# Runs inside the console, which already reaches every status port
+query() { docker compose exec -T web fit-ldap status "$@"; }
+
+init() {
+    [ ! -e deploy ] || fail "deploy/ already holds an installation (use ./fitctl destroy to start over)"
+    [ -f .env ] || cp .env.example .env
+    sed -i.bak '/^FIT_[UG]ID=/d' .env && rm .env.bak
+    printf 'FIT_UID=%s\nFIT_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
+    docker compose build provision
+    # created here so that it belongs to this user, not to root
+    (umask 077 && mkdir deploy)
+    TLS_NAMES="${1:-localhost,127.0.0.1}" docker compose run --rm provision || { rmdir deploy 2>/dev/null; exit 1; }
+    echo "Done. Start it with ./fitctl up; the administrator is uid=admin,ou=people,$(value BASE_DN)"
+}
+
+down() {
+    # gateways first, so that every replica stops after the same last request
+    docker compose stop web gateway1 gateway2
+    docker compose down
+}
+
+destroy() {
+    printf 'This deletes the whole directory and the keys. Type "destroy" to confirm: '
+    read -r answer
+    [ "$answer" = destroy ] || fail "nothing was deleted"
+    docker compose down --volumes
+    # volumes of vendors used before LDAP0..LDAP3 changed: their passwords would not match new keys
+    docker volume ls -q | grep '^fit-ldap_ldap[0-3]-' | xargs -r docker volume rm >/dev/null
+    rm -rf deploy
+}
+
+rejuvenate() {
+    [ $# -gt 0 ] || set -- 0 1 2 3
+    for n; do number "$n"; done
+    # never take down a node while another one is still recovering: that would exceed f
+    query --wait 300
+    for n; do
+        echo "Rejuvenating node $n"
+        volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' \
+            "$(docker compose ps -aq "ldap$n")")
+        docker compose rm -sf "replica$n" "ldap$n"
+        docker volume rm "$volume" >/dev/null
+        docker compose up -d --wait "ldap$n"
+        docker compose up -d --wait "replica$n"
+        query --wait 600
+    done
+}
+
+attack() {
+    number "${1:-}"
+    mode=${2:-lie}
+    case "$mode" in lie|delay) ;; *) fail "unknown mode: $mode" ;; esac
+    # only the replica under attack is recreated with the injector enabled
+    FAULT_INJECTION=true docker compose up -d --no-deps --wait "replica$1"
+    docker compose exec -T "replica$1" sh -c "echo $mode > /tmp/fit/fault"
+    echo "Replica $1 will now $mode. Undo with ./fitctl heal replica$1"
+}
+
+tamper() {
+    number "${1:-}"
+    base=$(value BASE_DN)
+    printf 'dn: uid=admin,ou=people,%s,ou=r%s,o=fit\nchangetype: modify\nreplace: cn\ncn: Intruder\n' "$base" "$1" |
+        docker compose run --rm -T --no-deps intruder -x -H "ldap://ldap$1:3389" \
+            -D "cn=replica$1,o=fit" -y "/deploy/ldap$1/replica$1-password"
+    echo "Entry tampered with in server ldap$1; the next audit of replica $1 should repair it"
+}
+
+command=${1:-}
+[ $# -eq 0 ] || shift
+case "$command" in
+    init) init "$@" ;;
+    up) installed; docker compose up -d --build --wait ;;
+    down) installed; down ;;
+    destroy) installed; destroy ;;
+    status) installed; query ;;
+    password) installed; cat deploy/admin-password.txt; echo ;;
+    logs) installed; docker compose logs -f --tail 100 "$@" ;;
+    rejuvenate) installed; rejuvenate "$@" ;;
+    bench) installed; docker compose run --rm -T bench ;;
+    attack) installed; attack "$@" ;;
+    tamper) installed; tamper "$@" ;;
+    kill) installed; service "${1:-}"; docker compose kill "$1" ;;
+    heal) installed; service "${1:-}"; docker compose up -d --no-deps --force-recreate --wait "$1" ;;
+    ''|help|-h|--help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

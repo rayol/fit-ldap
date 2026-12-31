@@ -1,2 +1,161 @@
-# fit-ldap
-A Fault-Tolerant and Intrusion-Tolerant Directory Service
+# FIT-LDAP
+
+A fault- and intrusion-tolerant LDAP directory service. It implements the architecture of the paper
+*FIT-LDAP: Um Serviço de Diretório Tolerante a Falhas e Intrusões* ("A Fault-Tolerant and Intrusion-Tolerant
+Directory Service", in Portuguese), with Docker containers in place of the virtual machines.
+
+To a client, it is an ordinary LDAP v3 server. Behind it, four replicas execute every operation in the same
+order, on four LDAP servers from different vendors, and a reply only goes out when at least three replicas
+agree. One replica and its LDAP server can be compromised without any client receiving a false reply.
+
+```
+             gateway1 ─┐                ┌─ replica0 ─┬─ ldap0  OpenLDAP
+ client ───►           ├── BFT-SMaRt ───┼─ replica1 ─┴─ ldap1  OpenDJ
+  LDAP       gateway2 ─┘                ├─ replica2 ─┬─ ldap2  ApacheDS
+                                        └─ replica3 ─┴─ ldap3  389 Directory Server
+             fG + 1 = 2                    3f + 1 = 4               3f + 1 = 4
+```
+
+## Usage
+
+Requirements: Docker 23 or later with the Compose plugin, and about 4 GB of free memory.
+
+```sh
+./fitctl init          # generates the keys and .env; for remote access: ./fitctl init ldap.example.org,10.0.0.5
+./fitctl up            # builds and starts everything; the first run downloads the images and takes a while
+./fitctl password      # initial administrator password
+./fitctl status
+```
+
+- **Web console**: <http://127.0.0.1:8080>, user `admin`. Manages people and groups, browses the directory,
+  changes passwords and shows the state of the replicas.
+- **LDAP**: gateway 1 on ports 389 and 636 (LDAPS); gateway 2 on ports 1389 and 1636. Both accept StartTLS.
+  The certificate of the authority is in `deploy/public/ca.crt`.
+
+```sh
+LDAPTLS_CACERT=deploy/public/ca.crt ldapsearch -x -H ldaps://localhost \
+    -D uid=admin,ou=people,dc=fit,dc=example -W -b dc=fit,dc=example '(uid=admin)'
+```
+
+Configure both gateways in the clients (`URI ldaps://a ldaps://b:1636`): if one goes down, the client uses the
+other. Members of the group `cn=admins,ou=groups,BASE_DN` manage everything; everyone else reads the directory
+and changes only their own password and phone numbers.
+
+The options, such as suffix, ports, vendors, mandatory TLS and anonymous reads, are in `.env`, with comments.
+`BASE_DN` can only be chosen before `init`: copy `.env.example` to `.env`, edit it and run `init`.
+
+## Seeing intrusion tolerance at work
+
+Keep the console open at *Replicas* and, in another terminal:
+
+| Command | What happens |
+|---|---|
+| `./fitctl attack 2 lie` | replica 2 accepts any password and forges search results; clients still receive the right result |
+| `./fitctl attack 2 delay` | replica 2 starts replying late |
+| `./fitctl tamper 1` | an intruder changes the administrator straight in the OpenDJ server; the next audit of replica 1 notices and repairs it |
+| `./fitctl kill ldap0` | replica 0 uses the alternative server |
+| `./fitctl kill replica3` | the service carries on with three replicas |
+| `./fitctl kill gateway1` | clients configured with both gateways carry on through the second |
+
+`./fitctl heal NAME` undoes each of them (`replica2`, `ldap0`, `gateway1`...). Do one at a time: the system
+tolerates **one** faulty replica, and two at once stop the service.
+
+`./fitctl rejuvenate` performs proactive recovery: one node at a time, it deletes the LDAP server and the
+replica, recreates both from the images and waits for the state to come back from the other replicas before
+moving on. Schedule it in cron to limit how long an undetected intruder can stay. The keys of the node do not
+change; if they may have leaked, reinstall.
+
+## Performance evaluation
+
+`./fitctl bench` repeats the experiment of section 3.1: 10, 25, 50 and 100 clients, 1000 searches each, entries
+of 1 to 512 bytes, five runs. The result comes out as CSV. The test logs in as the administrator, with the
+password in `deploy/admin-password.txt`; if you changed it in the console, update the file.
+
+```sh
+BENCH_ENTRIES=45000 ./fitctl bench > result.csv
+```
+
+The paper compares scenarios with and without diversity. Choose the vendors in `LDAP0` to `LDAP3`, in `.env`,
+and run `./fitctl up` again. Each vendor has its own data volume. To replace all four in an installation that
+holds data, replace one at a time and wait until `./fitctl status` shows every replica intact: a new server
+starts empty and is filled in by the other replicas.
+
+The numbers depend on the machine and are not comparable to the ~1400 op/s of the paper, measured in another
+environment.
+
+## From the paper to the code
+
+| Paper | Implementation |
+|---|---|
+| Gateway: LDAP server to the client, BFT proxy to the replicas | [GatewayServer](fit-ldap/src/main/java/br/edu/ufam/fitldap/gateway/GatewayServer.java) |
+| Gateway as a defence barrier | [Firewall](fit-ldap/src/main/java/br/edu/ufam/fitldap/gateway/Firewall.java): per-IP limits on connections, requests and wrong passwords |
+| Waiting for 2f+1 identical replies, with retransmission | [BftClient](fit-ldap/src/main/java/br/edu/ufam/fitldap/bft/BftClient.java) |
+| Deterministic, ordered SMR replica | [ReplicaServer](fit-ldap/src/main/java/br/edu/ufam/fitldap/replica/ReplicaServer.java) and [DirectoryStateMachine](fit-ldap/src/main/java/br/edu/ufam/fitldap/replica/DirectoryStateMachine.java) |
+| Default path and alternative path | [DirectoryStore](fit-ldap/src/main/java/br/edu/ufam/fitldap/replica/DirectoryStore.java) |
+| LDAP server diversity | [docker/ldap](docker/ldap) and [Canonical](fit-ldap/src/main/java/br/edu/ufam/fitldap/replica/Canonical.java) |
+| Operating system diversity | replicas on Ubuntu, Alpine and Amazon Linux, with the HotSpot and OpenJ9 JVMs |
+| Reactive recovery | periodic audit in `ReplicaServer` |
+| Proactive recovery | `./fitctl rejuvenate` |
+| Evaluation client | [Benchmark](fit-ldap/src/main/java/br/edu/ufam/fitldap/tools/Benchmark.java) |
+
+The paper leaves some points open, which were settled as follows:
+
+- **Different vendors reply differently.** They vary in attribute order, letter case in DNs, error codes and
+  schema. So the LDAP server only stores: schema, permissions, inequality filters, password hashing and reply
+  format are decided in the replica, identically in all of them.
+- **Alternative servers are shared in pairs.** Replicas 0 and 1 use each other's server as the alternative, and
+  so do 2 and 3. Each replica has its own branch in each server (`ou=rN,o=fit`), inaccessible to the other.
+- **Audit.** Every `AUDIT_SECONDS`, each replica compares the digest of its state with the one voted by the
+  others. If they differ, it installs the state confirmed by 2f+1 replicas.
+
+### Changes to BFT-SMaRt
+
+[bft-smart](bft-smart) contains the main code of BFT-SMaRt 2.0 (Apache 2.0 licence), without demos and tests,
+with these changes:
+
+- Mutual TLS between all nodes, with one certificate per node, pinned by the others; the announced identifier
+  must match the certificate. The original uses one key common to all.
+- Request signatures are always verified, including when requests arrive through the leader.
+- `ServerViewController.getReplicasWithout` modified a shared internal list, which intermittently blocked the
+  return of a recovered replica.
+- The name of each replica is resolved again at each connection, because a recreated container may change IP.
+- Faster reconnection, without leaking a lock and without an exception when the channel does not exist yet;
+  fewer threads per client.
+
+## Security and limits
+
+- **f = 1.** The service tolerates one malicious replica, and a compromised LDAP server counts as a fault of the
+  replica that uses it. As servers are shared in pairs, compromising one of them may affect both replicas of the
+  pair while the second is on its alternative path.
+- **A compromised gateway** sees the passwords that go through it and can reply whatever it likes to the clients
+  connected to it. As in the paper, the client is ordinary LDAP and does not check the votes. The gateway cannot
+  forge the agreement between replicas or impersonate another gateway.
+- **Everything on one machine** protects against compromised processes and software defects, not against the
+  host going down or being compromised. `compose.yaml` is single-host; to distribute the system, run the same
+  images on different machines, with `REPLICAS` pointing to the address of each.
+- **A simultaneous crash** of all four replicas during a write may leave them with different states. If no three
+  are equal, the audit shows "no quorum" and does not pick a side by itself. `./fitctl down` avoids this by
+  stopping the gateways first.
+- `deploy/` holds the keys of every node. `deploy/ca` and `deploy/admin-password.txt` are not used in operation:
+  move them off the host after installing (`bench` needs the password).
+- Port 389 accepts unencrypted passwords for compatibility. On an untrusted network, use `REQUIRE_TLS=true`.
+- The console uses HTTP and therefore only listens on `127.0.0.1`. To expose it, put an HTTPS proxy in front.
+- Only the classes `domain`, `country`, `locality`, `organization`, `organizationalUnit`, `organizationalRole`,
+  `person`, `organizationalPerson`, `inetOrgPerson`, `groupOfNames`, `groupOfUniqueNames`, `posixAccount` and
+  `shadowAccount` are supported, as they mean the same to all four vendors. `posixGroup` does not, so it is left
+  out. A search returns at most 100000 entries.
+
+## Development
+
+```sh
+mvn verify             # Java 21; the tests start a whole installation in the JVM, with in-memory servers
+```
+
+`DiversityTest` only runs with real servers: it applies the same script to each vendor and demands byte-identical
+replies and states. Run it when changing the version of an LDAP server:
+
+```sh
+FIT_VENDORS=openldap=127.0.0.1:20389/0/PASSWORD0,opendj=127.0.0.1:20391/1/PASSWORD1 mvn verify
+```
+
+Each item is `vendor=host:port/replica/password`. The test deletes the branch of the replica.
