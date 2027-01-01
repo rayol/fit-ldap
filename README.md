@@ -208,6 +208,9 @@ with these changes:
 - **f = 1.** The service tolerates one malicious node: a compromised LDAP server counts as a fault of the replica
   that uses it. As servers are shared in pairs, compromising one of them may affect both replicas of the pair while
   the second is on its alternative path.
+- **The slowest replica sets the pace during a fault.** Three replicas are enough for a reply, so a slower fourth one may
+  fall behind under a load that it cannot follow, and nothing holds the clients back. If one of the others then fails,
+  the service waits for it to catch up. `./fitctl status` does not show this delay.
 - **One system per node.** Whoever breaks into the LDAP server and then gains root in the container also controls the
   replica. Separate users make this harder, not impossible.
 - **Shared kernel.** Containers differ in system, libraries and programs, but all use the kernel of the host. For

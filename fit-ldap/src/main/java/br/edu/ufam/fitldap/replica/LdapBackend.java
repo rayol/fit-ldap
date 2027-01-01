@@ -41,6 +41,11 @@ public final class LdapBackend implements AutoCloseable {
     private static final int TIMEOUT_MILLIS = 5_000;
     /** Reconciling and dumping read the whole branch at once. */
     private static final int BULK_TIMEOUT_MILLIS = 120_000;
+    /**
+     * The pool uses its connections in turn. With a single one, 389 Directory Server sometimes takes 250 ms to
+     * notice a request sent right after a reply: its replica fell behind, and the next fault stopped the service.
+     */
+    private static final int CONNECTIONS = 4;
 
     static final Comparator<Entry> PARENTS_FIRST =
             Comparator.comparingInt((Entry e) -> depth(e.getDN())).thenComparing(Entry::getDN);
@@ -74,7 +79,7 @@ public final class LdapBackend implements AutoCloseable {
 
     private synchronized LDAPConnectionPool operations() throws LDAPException {
         if (operations == null) {
-            operations = new LDAPConnectionPool(serverSet(), credentials, 1, 8);
+            operations = new LDAPConnectionPool(serverSet(), credentials, CONNECTIONS, 2 * CONNECTIONS);
             // a write that failed half way must not be repeated blindly; the store repairs it instead
             operations.setRetryFailedOperationsDueToInvalidConnections(
                     EnumSet.of(OperationType.SEARCH, OperationType.BIND));
@@ -84,7 +89,7 @@ public final class LdapBackend implements AutoCloseable {
 
     private synchronized LDAPConnectionPool authentications() throws LDAPException {
         if (authentications == null) {
-            authentications = new LDAPConnectionPool(serverSet(), null, 1, 8);
+            authentications = new LDAPConnectionPool(serverSet(), null, CONNECTIONS, 2 * CONNECTIONS);
             authentications.setRetryFailedOperationsDueToInvalidConnections(true);
         }
         return authentications;
