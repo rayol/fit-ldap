@@ -3,7 +3,8 @@
 name: fit-ldap
 
 x-common: &common
-  restart: unless-stopped
+  # comes back after a crash, but not when the machine starts: only "up" or the lab starts the environment
+  restart: on-failure
   init: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
