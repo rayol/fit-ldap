@@ -1,0 +1,5 @@
+<configuration>
+  <appender name="OUT" class="ch.qos.logback.core.ConsoleAppender"><encoder><pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %logger{20} - %msg%n%ex{2}</pattern></encoder></appender>
+  <logger name="br.edu.ufam.fitldap" level="INFO"/>
+  <root level="ERROR"><appender-ref ref="OUT"/></root>
+</configuration>

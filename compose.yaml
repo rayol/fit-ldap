@@ -1,0 +1,204 @@
+# FIT-LDAP: gateways (fG+1 = 2) -> nodes (3f+1 = 4), each one operating system with a BFT replica and an LDAP server.
+# Use ./fitctl, which generates the keys and the .env file before the first run.
+name: fit-ldap
+
+x-common: &common
+  # comes back after a crash, but not when the machine starts: only "up" or the lab starts the environment
+  restart: on-failure
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 1024
+
+x-app: &app
+  <<: *common
+  user: "${FIT_UID:-1000}:${FIT_GID:-1000}"
+  read_only: true
+  tmpfs: ["/tmp:mode=1777"]
+  mem_limit: 768m
+
+# root starts the replica and the LDAP server, each as its own user, and has no other privilege
+x-node: &node
+  <<: *common
+  cap_add: [CHOWN, KILL, SETGID, SETUID]
+  tmpfs: ["/tmp:mode=1777", "/run/node:mode=755"]
+  mem_limit: 1792m
+  stop_grace_period: 60s
+
+x-node-env: &node-env
+  BASE_DN: ${BASE_DN:?run ./fitctl init}
+  REPLICAS: &replicas replica0,replica1,replica2,replica3
+  FIT_UID: ${FIT_UID:-1000}
+  FIT_GID: ${FIT_GID:-1000}
+  APP_HEAP: -Xmx512m
+  ANONYMOUS_READ: ${ANONYMOUS_READ:-false}
+  AUDIT_SECONDS: ${AUDIT_SECONDS:-60}
+  FAULT_INJECTION: ${FAULT_INJECTION:-false}
+
+x-gateway-env: &gateway-env
+  REPLICAS: *replicas
+  SECRETS_DIR: /run/fit
+  REQUIRE_TLS: ${REQUIRE_TLS:-false}
+  READS: ${READS:-ordered}
+  MAX_REQUESTS_PER_IP: ${MAX_REQUESTS_PER_IP:-5000}
+
+services:
+  # ------------------------------------------------ nodes: replicaN also answers as ldapN, but only to its pair
+  replica0:
+    <<: *node
+    image: fit-ldap/node:${OS0:-alpine}-${LDAP0:-openldap}
+    build: {context: ., dockerfile: docker/Dockerfile, target: node, args: {OS: "${OS0:-alpine}", LDAP: "${LDAP0:-openldap}"}}
+    environment:
+      <<: *node-env
+      REPLICA_ID: 0
+      LDAP_HOST: ldap0
+      LDAP_SERVERS: ${LDAP0:-openldap}=ldap0:3389,${LDAP1:-opendj}=ldap1:3389
+    volumes:
+      - node0:/data
+      - ./deploy/replica0:/run/fit/replica:ro
+      - ./deploy/ldap0:/run/fit/ldap:ro
+      - ./deploy/public/seed.ldif:/run/fit/seed.ldif:ro
+    networks: {bft: {}, management: {}, pair0: {aliases: [ldap0]}}
+  replica1:
+    <<: *node
+    image: fit-ldap/node:${OS1:-ubuntu}-${LDAP1:-opendj}
+    build: {context: ., dockerfile: docker/Dockerfile, target: node, args: {OS: "${OS1:-ubuntu}", LDAP: "${LDAP1:-opendj}"}}
+    environment:
+      <<: *node-env
+      REPLICA_ID: 1
+      LDAP_HOST: ldap1
+      LDAP_SERVERS: ${LDAP1:-opendj}=ldap1:3389,${LDAP0:-openldap}=ldap0:3389
+    volumes:
+      - node1:/data
+      - ./deploy/replica1:/run/fit/replica:ro
+      - ./deploy/ldap1:/run/fit/ldap:ro
+      - ./deploy/public/seed.ldif:/run/fit/seed.ldif:ro
+    networks: {bft: {}, management: {}, pair0: {aliases: [ldap1]}}
+  replica2:
+    <<: *node
+    image: fit-ldap/node:${OS2:-amazon}-${LDAP2:-apacheds}
+    build: {context: ., dockerfile: docker/Dockerfile, target: node, args: {OS: "${OS2:-amazon}", LDAP: "${LDAP2:-apacheds}"}}
+    environment:
+      <<: *node-env
+      REPLICA_ID: 2
+      LDAP_HOST: ldap2
+      LDAP_SERVERS: ${LDAP2:-apacheds}=ldap2:3389,${LDAP3:-389ds}=ldap3:3389
+    volumes:
+      - node2:/data
+      - ./deploy/replica2:/run/fit/replica:ro
+      - ./deploy/ldap2:/run/fit/ldap:ro
+      - ./deploy/public/seed.ldif:/run/fit/seed.ldif:ro
+    networks: {bft: {}, management: {}, pair1: {aliases: [ldap2]}}
+  replica3:
+    <<: *node
+    image: fit-ldap/node:${OS3:-opensuse}-${LDAP3:-389ds}
+    build: {context: ., dockerfile: docker/Dockerfile, target: node, args: {OS: "${OS3:-opensuse}", LDAP: "${LDAP3:-389ds}"}}
+    environment:
+      <<: *node-env
+      REPLICA_ID: 3
+      LDAP_HOST: ldap3
+      LDAP_SERVERS: ${LDAP3:-389ds}=ldap3:3389,${LDAP2:-apacheds}=ldap2:3389
+    volumes:
+      - node3:/data
+      - ./deploy/replica3:/run/fit/replica:ro
+      - ./deploy/ldap3:/run/fit/ldap:ro
+      - ./deploy/public/seed.ldif:/run/fit/seed.ldif:ro
+    networks: {bft: {}, management: {}, pair1: {aliases: [ldap3]}}
+
+  # ------------------------------------------------ gateways: the only part exposed to clients
+  gateway1:
+    <<: *app
+    image: fit-ldap/app:${GATEWAY1_OS:-alpine}
+    build: {context: ., dockerfile: docker/Dockerfile, target: app, args: {OS: "${GATEWAY1_OS:-alpine}"}}
+    command: [gateway]
+    environment: {<<: *gateway-env, GATEWAY_ID: 1}
+    sysctls: &ports {net.ipv4.ip_unprivileged_port_start: 0}
+    ports:
+      - "${LISTEN:-0.0.0.0}:${GATEWAY1_LDAP:-389}:389"
+      - "${LISTEN:-0.0.0.0}:${GATEWAY1_LDAPS:-636}:636"
+    volumes: ["./deploy/gateway1:/run/fit:ro"]
+    networks: [clients, bft, management]
+    depends_on: &replicas-up [replica0, replica1, replica2, replica3]
+  gateway2:
+    <<: *app
+    image: fit-ldap/app:${GATEWAY2_OS:-amazon}
+    build: {context: ., dockerfile: docker/Dockerfile, target: app, args: {OS: "${GATEWAY2_OS:-amazon}"}}
+    command: [gateway]
+    environment: {<<: *gateway-env, GATEWAY_ID: 2}
+    sysctls: *ports
+    ports:
+      - "${LISTEN:-0.0.0.0}:${GATEWAY2_LDAP:-1389}:389"
+      - "${LISTEN:-0.0.0.0}:${GATEWAY2_LDAPS:-1636}:636"
+    volumes: ["./deploy/gateway2:/run/fit:ro"]
+    networks: [clients, bft, management]
+    depends_on: *replicas-up
+
+  # ------------------------------------------------ console: an ordinary LDAP client
+  web:
+    <<: *app
+    image: fit-ldap/app:alpine
+    build: &alpine {context: ., dockerfile: docker/Dockerfile, target: app, args: {OS: alpine}}
+    command: [web]
+    environment:
+      BASE_DN: ${BASE_DN}
+      GATEWAYS: gateway1:636,gateway2:636
+      CA_FILE: /run/ca.crt
+      STATUS_NODES: gateway1:8080,gateway2:8080,replica0:8080,replica1:8080,replica2:8080,replica3:8080
+    ports: ["${CONSOLE:-127.0.0.1:8080}:8080"]
+    volumes: ["./deploy/public/ca.crt:/run/ca.crt:ro"]
+    networks: [clients, management]
+
+  # ------------------------------------------------ tools, run by ./fitctl
+  provision:
+    <<: *app
+    restart: "no"
+    profiles: [tools]
+    image: fit-ldap/app:alpine
+    build: *alpine
+    command: [provision]
+    environment: {BASE_DN: "${BASE_DN}", TLS_NAMES: "${TLS_NAMES:-localhost,127.0.0.1}", ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"}
+    volumes: ["./deploy:/deploy"]
+    network_mode: none
+  bench:
+    <<: *app
+    restart: "no"
+    profiles: [tools]
+    image: fit-ldap/app:alpine
+    build: *alpine
+    command: [bench]
+    environment:
+      BASE_DN: ${BASE_DN}
+      BENCH_PASSWORD_FILE: /run/password
+      LDAP_HOST: ${BENCH_GATEWAYS:-gateway1,gateway2}
+      BENCH_TYPES: ${BENCH_TYPES:-search}
+      BENCH_CLIENTS: ${BENCH_CLIENTS:-10,25,50,100}
+      BENCH_SIZES: ${BENCH_SIZES:-1,32,64,128,256,488,512}
+      BENCH_OPERATIONS: ${BENCH_OPERATIONS:-1000}
+      BENCH_RUNS: ${BENCH_RUNS:-5}
+      BENCH_ENTRIES: ${BENCH_ENTRIES:-0}
+      BENCH_SECONDS: ${BENCH_SECONDS:-60}
+    volumes: ["./deploy/admin-password.txt:/run/password:ro"]
+    networks: [clients]
+  # talks straight to an LDAP server, as someone who had broken into it would
+  intruder:
+    <<: *app
+    restart: "no"
+    profiles: [tools]
+    image: fit-ldap/node:alpine-openldap
+    build: {context: ., dockerfile: docker/Dockerfile, target: node, args: {OS: alpine, LDAP: openldap}}
+    entrypoint: [ldapmodify]
+    volumes: ["./deploy:/deploy:ro"]
+    networks: [pair0, pair1]
+
+networks:
+  clients:
+  bft: {internal: true}
+  pair0: {internal: true}
+  pair1: {internal: true}
+  management: {internal: true}
+
+volumes:
+  node0: {name: "fit-ldap_node0-${OS0:-alpine}-${LDAP0:-openldap}"}
+  node1: {name: "fit-ldap_node1-${OS1:-ubuntu}-${LDAP1:-opendj}"}
+  node2: {name: "fit-ldap_node2-${OS2:-amazon}-${LDAP2:-apacheds}"}
+  node3: {name: "fit-ldap_node3-${OS3:-opensuse}-${LDAP3:-389ds}"}

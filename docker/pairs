@@ -1,0 +1,9 @@
+# Operating systems and the LDAP servers that each can run with its own packages. Read by ./fitctl and by the lab.
+# Alpine and Amazon Linux do not package 389 Directory Server. The OpenLDAP available for Rocky Linux lacks the
+# SHA-512 password module that the replicas rely on.
+alpine: openldap opendj apacheds
+ubuntu: openldap opendj apacheds 389ds
+debian: openldap opendj apacheds 389ds
+rocky: opendj apacheds 389ds
+amazon: openldap opendj apacheds
+opensuse: openldap opendj apacheds 389ds
