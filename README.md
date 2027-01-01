@@ -18,7 +18,44 @@ one node can be compromised without any client receiving a false reply.
 | `replica2` | Amazon Linux | ApacheDS | Corretto |
 | `replica3` | openSUSE | 389 Directory Server | HotSpot |
 
-## Usage
+These are the defaults: the system and the LDAP server of each node can be chosen, as can the system of each gateway.
+
+## The lab: everything from the browser
+
+```sh
+./fitctl lab           # prints an address such as http://127.0.0.1:8000/?token=...
+```
+
+Besides Docker, it needs Python 3.8 or later. The page has four tabs:
+
+- **Environment**: choose the operating system and the directory service of each replica and the system of each
+  gateway, then *Start*; the first start also generates the keys. Shows the state of each node, and causes and
+  undoes faults. The presets include the two scenarios of the paper, with and without diversity.
+- **Client**: populate the directory, and search, add, modify and delete entries.
+- **Experiments**: throughput and latency of searches, additions, modifications and deletions, for several numbers of
+  clients and message sizes; and the effect of a fault on a constant load, second by second.
+- **Results**: figures like those of the paper, comparison of up to four experiments, and export as PNG, SVG and CSV.
+  The experiments are kept in `experiments/`, each with the environment in which it ran.
+
+Changing the system or the server of a replica **erases the directory**, after asking: servers filled at different
+moments would disagree. The keys, the administrator password and the experiments stay. To compare scenarios, run the
+same experiment in each and select both in *Results*.
+
+Only the combinations that run on the packages of the system itself are offered ([docker/pairs](docker/pairs)):
+
+| | OpenLDAP | OpenDJ | ApacheDS | 389 Directory Server |
+|---|---|---|---|---|
+| Alpine | yes | yes | yes | not packaged |
+| Ubuntu | yes | yes | yes | yes |
+| Debian | yes | yes | yes | yes |
+| Rocky Linux | no SHA-512 module | yes | yes | yes |
+| Amazon Linux | yes | yes | yes | not packaged |
+| openSUSE | yes | yes | yes | yes |
+
+The lab operates Docker, so whoever opens it controls the machine: it only listens on `127.0.0.1` and requires the
+token in the address. To use it from another computer, open an SSH tunnel (`ssh -L 8000:127.0.0.1:8000 host`).
+
+## Usage from the terminal
 
 Requirements: Docker 23 or later with the Compose plugin, and about 4 GB of free memory.
 
@@ -43,7 +80,7 @@ Configure both gateways in the clients (`URI ldaps://a ldaps://b:1636`): if one 
 other. Members of the group `cn=admins,ou=groups,BASE_DN` manage everything; everyone else reads the directory
 and changes only their own password and phone numbers.
 
-`ldap0` to `ldap3` name the LDAP servers inside the nodes. The options, such as suffix, ports, vendors, mandatory TLS and anonymous reads, are in `.env`, with comments.
+`ldap0` to `ldap3` name the LDAP servers inside the nodes. The options, such as suffix, ports, systems, vendors, mandatory TLS and anonymous reads, are in `.env`, with comments.
 `BASE_DN` can only be chosen before `init`: copy `.env.example` to `.env`, edit it and run `init`.
 
 ## Seeing intrusion tolerance at work
@@ -70,18 +107,22 @@ leaked, reinstall.
 ## Performance evaluation
 
 `./fitctl bench` repeats the experiment of section 3.1: 10, 25, 50 and 100 clients, 1000 searches each, entries
-of 1 to 512 bytes, five runs. The result comes out as CSV. The test logs in as the administrator, with the
-password in `deploy/admin-password.txt`; if you changed it in the console, update the file.
+of 1 to 512 bytes, five runs. The result comes out as CSV. `BENCH_TYPES` adds other operations to the searches. The
+test logs in as the administrator, with the password in `deploy/admin-password.txt`; if you changed it in the console,
+update the file.
 
 ```sh
-BENCH_ENTRIES=45000 ./fitctl bench > result.csv
+BENCH_TYPES=search,add,modify,delete BENCH_ENTRIES=45000 ./fitctl bench > result.csv
 ```
 
-The paper compares scenarios with and without diversity. Choose the vendors in `LDAP0` to `LDAP3`, in `.env`,
-and run `./fitctl up` again. The operating system of the node goes with the vendor. Each vendor has its own data
-volume. To replace all four in an installation that
-holds data, replace one at a time and wait until `./fitctl status` shows every replica intact: a new server
-starts empty and is filled in by the other replicas.
+The evaluation begins with a short warm-up. Failed operations are not counted in the throughput, but appear in the last
+column. The gateway refuses more than `MAX_REQUESTS_PER_IP` requests per second from one address: raise it in `.env`
+if a fast machine gets there.
+
+The paper compares scenarios with and without diversity. Choose them in the lab, or in `OS0` to `OS3` and `LDAP0` to
+`LDAP3`, in `.env`, and run `./fitctl reset` and `./fitctl up`. Each combination has its own data volume. To change an
+installation without losing what it holds, do not use `reset`: replace one node at a time and wait until
+`./fitctl status` shows every replica intact, as a new server starts empty and is filled in by the other replicas.
 
 The numbers depend on the machine and are not comparable to the ~1400 op/s of the paper, measured in another
 environment.
@@ -97,10 +138,10 @@ environment.
 | Default path and alternative path | [DirectoryStore](fit-ldap/src/main/java/br/edu/ufam/fitldap/replica/DirectoryStore.java) |
 | One replica and one LDAP server per system | [fit-node](docker/node/fit-node), which runs both in the same container |
 | LDAP server diversity | [docker/ldap](docker/ldap) and [Canonical](fit-ldap/src/main/java/br/edu/ufam/fitldap/replica/Canonical.java) |
-| Operating system diversity | one system per node, in the [Dockerfile](docker/Dockerfile) |
+| Operating system diversity | one system per node, in the [Dockerfile](docker/Dockerfile), and [docker/pairs](docker/pairs) |
 | Reactive recovery | periodic audit in `ReplicaServer` |
 | Proactive recovery | `./fitctl rejuvenate` |
-| Evaluation client | [Benchmark](fit-ldap/src/main/java/br/edu/ufam/fitldap/tools/Benchmark.java) |
+| Evaluation client | [Benchmark](fit-ldap/src/main/java/br/edu/ufam/fitldap/tools/Benchmark.java), and the [lab](lab/lab.py) for the figures |
 
 The paper leaves some points open, which were settled as follows:
 
@@ -132,7 +173,11 @@ with these changes:
   the next checkpoint. Empty batches proposed outside a leader change are refused.
 - A recovered replica drops the requests that the others had already executed, instead of waiting for them forever
   and asking for one leader change after another.
-- The name of each replica is resolved again at each connection, because a recreated container may change IP.
+- A recovering replica accepts a decision proven by 2f+1 signatures even if its requests look old to it. Otherwise, one
+  that came back under load could wait for that decision forever.
+- The name of each replica is resolved again at each connection, because a recreated container may change IP. This is
+  done outside the threads that carry the traffic, and the key store is read only once: with a replica down, each
+  attempt to reconnect to it used to hold the gateway for seconds.
 - Faster reconnection, without leaking a lock and without an exception when the channel does not exist yet;
   fewer threads per client.
 
@@ -176,4 +221,4 @@ replies and states. Run it when changing the version of an LDAP server:
 FIT_VENDORS=openldap=127.0.0.1:20389/0/PASSWORD0,opendj=127.0.0.1:20391/1/PASSWORD1 mvn verify
 ```
 
-Each item is `vendor=host:port/replica/password`. The test deletes the branch of the replica.
+Each item is `vendor=host:port/replica/password`; the same vendor may appear more than once, on different systems. The test deletes the branch of the replica.

@@ -36,9 +36,7 @@ import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
-import javax.crypto.SecretKey;
 import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -537,13 +535,10 @@ public class NettyClientServerCommunicationSystemClientSide extends SimpleChanne
 	public synchronized ChannelFuture connectToReplica(int replicaId, SecretKeyFactory fac)
 			throws NoSuchAlgorithmException, InvalidKeySpecException, InvalidKeyException {
 
-		String str = this.clientId + ":" + replicaId;
-		PBEKeySpec spec = TOMUtil.generateKeySpec(str.toCharArray());
-		SecretKey authKey = fac.generateSecret(spec);
-
 		Bootstrap b = new Bootstrap();
 		b.group(workerGroup);
 		b.channel(NioSocketChannel.class);
+		b.resolver(OffLoopResolver.INSTANCE);
 		b.option(ChannelOption.SO_KEEPALIVE, true);
 		b.option(ChannelOption.TCP_NODELAY, true);
 		b.option(ChannelOption.SO_SNDBUF, tcpSendBufferSize);

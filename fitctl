@@ -7,11 +7,14 @@ usage() {
     cat <<'TEXT'
 Usage: ./fitctl COMMAND
 
+  lab [PORT]          web page to choose systems and servers, start everything, and run and plot the experiments
+
 Installation
   init [NAMES]        generates keys, passwords and .env; NAMES are the addresses of the gateways,
                       comma-separated, to put in the TLS certificate (default: localhost,127.0.0.1)
   up                  builds the images and starts every container
   down                stops everything, keeping the data
+  reset               stops everything and deletes the data, keeping the keys (asks for confirmation)
   destroy             stops everything and deletes the data and the keys (asks for confirmation)
 
 Operation
@@ -19,8 +22,10 @@ Operation
   password            shows the initial administrator password (uid=admin,ou=people,BASE_DN)
   logs [SERVICE...]   follows the logs
   rejuvenate [N...]   proactive recovery: recreates the nodes (replica and LDAP server) from scratch, one at a time
-  bench               performance evaluation of the paper (tune with BENCH_CLIENTS, BENCH_SIZES,
+  populate N|clear    creates people user000001 to N, or deletes them
+  bench               performance evaluation of the paper (tune with BENCH_TYPES, BENCH_CLIENTS, BENCH_SIZES,
                       BENCH_OPERATIONS, BENCH_RUNS and BENCH_ENTRIES)
+  load                constant load, one line per second (BENCH_TYPES, BENCH_CLIENTS, BENCH_SIZES, BENCH_SECONDS)
 
 Intrusion demonstration
   attack N [lie|delay]   replica N starts forging or delaying replies
@@ -53,7 +58,11 @@ init() {
     docker compose build provision
     # created here so that it belongs to this user, not to root
     (umask 077 && mkdir deploy)
-    TLS_NAMES="${1:-localhost,127.0.0.1}" docker compose run --rm provision || { rmdir deploy 2>/dev/null; exit 1; }
+    # half an installation would be of no use, and would keep the next "init" from running
+    trap 'rm -rf deploy' EXIT
+    trap 'exit 1' INT TERM
+    TLS_NAMES="${1:-localhost,127.0.0.1}" docker compose run --rm provision
+    trap - EXIT INT TERM
     echo "Done. Start it with ./fitctl up; the administrator is uid=admin,ou=people,$(value BASE_DN)"
 }
 
@@ -63,14 +72,49 @@ down() {
     docker compose down
 }
 
-destroy() {
-    printf 'This deletes the whole directory and the keys. Type "destroy" to confirm: '
+confirm() {
+    printf '%s Type "%s" to confirm: ' "$2" "$1"
     read -r answer
-    [ "$answer" = destroy ] || fail "nothing was deleted"
+    [ "$answer" = "$1" ] || fail "nothing was deleted"
+}
+
+delete_data() {
     docker compose down --volumes
-    # volumes of vendors used before LDAP0..LDAP3 changed: their passwords would not match new keys
+    # volumes of the systems and servers used before .env changed: what they hold is outdated
     docker volume ls -q | grep '^fit-ldap_node[0-3]-' | xargs -r docker volume rm >/dev/null
+}
+
+reset() {
+    confirm reset 'This deletes the whole directory.'
+    delete_data
+}
+
+destroy() {
+    confirm destroy 'This deletes the whole directory and the keys.'
+    delete_data
     rm -rf deploy
+}
+
+# The image of a combination that does not exist would only fail after a long build
+check_pairs() {
+    for n in 0 1 2 3; do
+        os=$(value "OS$n"); ldap=$(value "LDAP$n")
+        [ -n "$os" ] && [ -n "$ldap" ] || continue
+        grep -Eq "^$os:.* $ldap( |\$)" docker/pairs || fail "replica $n: $ldap does not run on $os (see docker/pairs)"
+    done
+    for n in 1 2; do
+        os=$(value "GATEWAY${n}_OS")
+        [ -z "$os" ] || grep -q "^$os:" docker/pairs || fail "gateway $n: unknown system $os (see docker/pairs)"
+    done
+}
+
+populate() {
+    case "${1:-}" in
+        clear) set -- clear ;;
+        ''|*[!0-9]*) fail "give the number of people, or clear" ;;
+        *) set -- add "$1" ;;
+    esac
+    docker compose run --rm -T bench populate "$@"
 }
 
 rejuvenate() {
@@ -92,9 +136,11 @@ rejuvenate() {
 attack() {
     number "${1:-}"
     mode=${2:-lie}
-    case "$mode" in lie|delay) ;; *) fail "unknown mode: $mode" ;; esac
+    # "none" only gets the replica ready, so that an experiment can start the attack at once
+    case "$mode" in lie|delay|none) ;; *) fail "unknown mode: $mode" ;; esac
     # only the replica under attack is recreated with the injector enabled
     FAULT_INJECTION=true docker compose up -d --no-deps --wait "replica$1"
+    [ "$mode" != none ] || return 0
     docker compose exec -T "replica$1" /app/fit-node attack "$mode"
     echo "Replica $1 will now $mode. Undo with ./fitctl heal replica$1"
 }
@@ -128,14 +174,18 @@ command=${1:-}
 [ $# -eq 0 ] || shift
 case "$command" in
     init) init "$@" ;;
-    up) installed; docker compose up -d --build --wait ;;
+    lab) exec python3 lab/lab.py "$@" ;;
+    up) installed; check_pairs; docker compose up -d --build --wait ;;
     down) installed; down ;;
+    reset) installed; reset ;;
     destroy) installed; destroy ;;
     status) installed; query ;;
     password) installed; cat deploy/admin-password.txt; echo ;;
     logs) installed; docker compose logs -f --tail 100 "$@" ;;
     rejuvenate) installed; rejuvenate "$@" ;;
+    populate) installed; populate "$@" ;;
     bench) installed; docker compose run --rm -T bench ;;
+    load) installed; docker compose run --rm -T bench load ;;
     attack) installed; attack "$@" ;;
     tamper) installed; tamper "$@" ;;
     kill) installed; kill_service "$@" ;;

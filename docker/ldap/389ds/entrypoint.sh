@@ -11,4 +11,8 @@ if [ -e /data/ready ]; then
 else
     python3 /ldap/prepare.py &
 fi
-exec /usr/lib/dirsrv/dscontainer -r
+for directory in /usr/libexec/dirsrv /usr/lib/dirsrv; do
+    [ ! -e $directory/dscontainer ] || exec $directory/dscontainer -r
+done
+echo "dscontainer not found" >&2
+exit 1

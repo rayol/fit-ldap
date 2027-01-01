@@ -1,0 +1,62 @@
+#!/bin/sh
+# Installs in the image what a node needs for the given LDAP server, with the packages of its own system.
+# OpenDJ and ApacheDS are Java programs, copied by the Dockerfile; only their tools come from here.
+set -eu
+ldap=$1
+. /etc/os-release
+case "$ID" in amzn) ID=amazon ;; opensuse*) ID=opensuse ;; esac
+
+unavailable() { echo "$ldap does not run on $ID: see docker/pairs" >&2; exit 1; }
+
+case "$ID-$ldap" in
+    alpine-openldap) apk add --no-cache setpriv openldap openldap-clients openldap-back-mdb openldap-passwd-sha2 ;;
+    alpine-opendj) apk add --no-cache setpriv ;;
+    alpine-apacheds) apk add --no-cache setpriv openldap-clients ;;
+
+    ubuntu-*|debian-*)
+        case "$ldap" in
+            openldap) packages="slapd ldap-utils" ;;
+            opendj) packages= ;;
+            apacheds) packages=ldap-utils ;;
+            389ds) packages="389-ds-base python3-lib389" ;;
+            *) unavailable ;;
+        esac
+        if [ -n "$packages" ]; then
+            # no directory is created at installation time: the entrypoint does it
+            export DEBIAN_FRONTEND=noninteractive
+            echo 'slapd slapd/no_configuration boolean true' | debconf-set-selections
+            apt-get update
+            apt-get install -y --no-install-recommends $packages
+            rm -rf /var/lib/apt/lists/*
+        fi ;;
+
+    rocky-opendj|amazon-opendj) dnf install -y findutils gawk util-linux; dnf clean all ;;
+    rocky-apacheds|amazon-apacheds) dnf install -y openldap-clients findutils gawk util-linux; dnf clean all ;;
+    rocky-389ds) dnf install -y findutils util-linux 389-ds-base python3-lib389; dnf clean all ;;
+    amazon-openldap) dnf install -y openldap-clients openldap-servers findutils util-linux; dnf clean all ;;
+
+    opensuse-*)
+        case "$ldap" in
+            openldap) packages="openldap2 openldap2-client openldap2-contrib" ;;
+            opendj) packages= ;;
+            apacheds) packages=openldap2-client ;;
+            389ds) packages="389-ds lib389" ;;
+            *) unavailable ;;
+        esac
+        zypper -n install --no-recommends util-linux findutils gawk grep sed $packages
+        zypper clean -a ;;
+    *) unavailable ;;
+esac
+
+if [ "$ldap" = 389ds ]; then
+    # dscontainer keeps the whole instance in /data, and expects these links
+    mkdir -p /etc/dirsrv /var/run/dirsrv
+    rm -rf /etc/dirsrv/slapd-localhost /etc/dirsrv/ssca
+    ln -s /data/config /etc/dirsrv/slapd-localhost
+    ln -s /data/ssca /etc/dirsrv/ssca
+    chown -R 10389:10389 /etc/dirsrv /var/run/dirsrv
+    # a copy has no file capability, which would keep the server from starting without privileges
+    cp /usr/sbin/ns-slapd /tmp/ns-slapd
+    mv /tmp/ns-slapd /usr/sbin/ns-slapd
+    chmod 755 /usr/sbin/ns-slapd
+fi

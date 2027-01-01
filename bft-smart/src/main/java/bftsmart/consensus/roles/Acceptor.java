@@ -583,6 +583,16 @@ public final class Acceptor {
 			logger.debug("Deciding consensus " + cid + " using the forwarded decision!");
 			// If decision is valid, set deserializedPropValue in epoch
 			epoch.deserializedPropValue = tomLayer.checkProposedValue(msg.getValue(), true);
+			if (epoch.deserializedPropValue == null) {
+				// FIT-LDAP: after a state transfer, requests of this batch may look old or out of order here. The
+				// proof shows that the others decided it all the same; without its value, the thread that receives
+				// the messages would wait for it forever, and this replica would never recover
+				epoch.deserializedPropValue = tomLayer.checkProposedValue(msg.getValue(), false);
+			}
+			if (epoch.deserializedPropValue == null) {
+				logger.error("The decision of consensus {} cannot be read", cid);
+				return;
+			}
 
 			// Attach decision to epoch
 			Decision decision = epoch.getConsensus().getDecision();

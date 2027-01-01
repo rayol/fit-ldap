@@ -39,13 +39,14 @@ x-gateway-env: &gateway-env
   SECRETS_DIR: /run/fit
   REQUIRE_TLS: ${REQUIRE_TLS:-false}
   READS: ${READS:-ordered}
+  MAX_REQUESTS_PER_IP: ${MAX_REQUESTS_PER_IP:-5000}
 
 services:
   # ------------------------------------------------ nodes: replicaN also answers as ldapN, but only to its pair
   replica0:
     <<: *node
-    image: fit-ldap/node:${LDAP0:-openldap}
-    build: {context: ., dockerfile: docker/Dockerfile, target: "node-${LDAP0:-openldap}"}
+    image: fit-ldap/node:${OS0:-alpine}-${LDAP0:-openldap}
+    build: {context: ., dockerfile: docker/Dockerfile, target: node, args: {OS: "${OS0:-alpine}", LDAP: "${LDAP0:-openldap}"}}
     environment:
       <<: *node-env
       REPLICA_ID: 0
@@ -59,8 +60,8 @@ services:
     networks: {bft: {}, management: {}, pair0: {aliases: [ldap0]}}
   replica1:
     <<: *node
-    image: fit-ldap/node:${LDAP1:-opendj}
-    build: {context: ., dockerfile: docker/Dockerfile, target: "node-${LDAP1:-opendj}"}
+    image: fit-ldap/node:${OS1:-ubuntu}-${LDAP1:-opendj}
+    build: {context: ., dockerfile: docker/Dockerfile, target: node, args: {OS: "${OS1:-ubuntu}", LDAP: "${LDAP1:-opendj}"}}
     environment:
       <<: *node-env
       REPLICA_ID: 1
@@ -74,8 +75,8 @@ services:
     networks: {bft: {}, management: {}, pair0: {aliases: [ldap1]}}
   replica2:
     <<: *node
-    image: fit-ldap/node:${LDAP2:-apacheds}
-    build: {context: ., dockerfile: docker/Dockerfile, target: "node-${LDAP2:-apacheds}"}
+    image: fit-ldap/node:${OS2:-amazon}-${LDAP2:-apacheds}
+    build: {context: ., dockerfile: docker/Dockerfile, target: node, args: {OS: "${OS2:-amazon}", LDAP: "${LDAP2:-apacheds}"}}
     environment:
       <<: *node-env
       REPLICA_ID: 2
@@ -89,8 +90,8 @@ services:
     networks: {bft: {}, management: {}, pair1: {aliases: [ldap2]}}
   replica3:
     <<: *node
-    image: fit-ldap/node:${LDAP3:-389ds}
-    build: {context: ., dockerfile: docker/Dockerfile, target: "node-${LDAP3:-389ds}"}
+    image: fit-ldap/node:${OS3:-opensuse}-${LDAP3:-389ds}
+    build: {context: ., dockerfile: docker/Dockerfile, target: node, args: {OS: "${OS3:-opensuse}", LDAP: "${LDAP3:-389ds}"}}
     environment:
       <<: *node-env
       REPLICA_ID: 3
@@ -106,8 +107,8 @@ services:
   # ------------------------------------------------ gateways: the only part exposed to clients
   gateway1:
     <<: *app
-    image: fit-ldap/app:alpine-hotspot
-    build: &alpine {context: ., dockerfile: docker/Dockerfile, target: app, args: {RUNTIME: "eclipse-temurin:21-jre-alpine-3.22"}}
+    image: fit-ldap/app:${GATEWAY1_OS:-alpine}
+    build: {context: ., dockerfile: docker/Dockerfile, target: app, args: {OS: "${GATEWAY1_OS:-alpine}"}}
     command: [gateway]
     environment: {<<: *gateway-env, GATEWAY_ID: 1}
     sysctls: &ports {net.ipv4.ip_unprivileged_port_start: 0}
@@ -119,8 +120,8 @@ services:
     depends_on: &replicas-up [replica0, replica1, replica2, replica3]
   gateway2:
     <<: *app
-    image: fit-ldap/app:amazon-corretto
-    build: {context: ., dockerfile: docker/Dockerfile, target: app, args: {RUNTIME: "amazoncorretto:21-al2023-headless"}}
+    image: fit-ldap/app:${GATEWAY2_OS:-amazon}
+    build: {context: ., dockerfile: docker/Dockerfile, target: app, args: {OS: "${GATEWAY2_OS:-amazon}"}}
     command: [gateway]
     environment: {<<: *gateway-env, GATEWAY_ID: 2}
     sysctls: *ports
@@ -134,8 +135,8 @@ services:
   # ------------------------------------------------ console: an ordinary LDAP client
   web:
     <<: *app
-    image: fit-ldap/app:alpine-hotspot
-    build: *alpine
+    image: fit-ldap/app:alpine
+    build: &alpine {context: ., dockerfile: docker/Dockerfile, target: app, args: {OS: alpine}}
     command: [web]
     environment:
       BASE_DN: ${BASE_DN}
@@ -151,7 +152,7 @@ services:
     <<: *app
     restart: "no"
     profiles: [tools]
-    image: fit-ldap/app:alpine-hotspot
+    image: fit-ldap/app:alpine
     build: *alpine
     command: [provision]
     environment: {BASE_DN: "${BASE_DN}", TLS_NAMES: "${TLS_NAMES:-localhost,127.0.0.1}", ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"}
@@ -161,17 +162,20 @@ services:
     <<: *app
     restart: "no"
     profiles: [tools]
-    image: fit-ldap/app:alpine-hotspot
+    image: fit-ldap/app:alpine
     build: *alpine
     command: [bench]
     environment:
       BASE_DN: ${BASE_DN}
       BENCH_PASSWORD_FILE: /run/password
+      LDAP_HOST: ${BENCH_GATEWAYS:-gateway1,gateway2}
+      BENCH_TYPES: ${BENCH_TYPES:-search}
       BENCH_CLIENTS: ${BENCH_CLIENTS:-10,25,50,100}
       BENCH_SIZES: ${BENCH_SIZES:-1,32,64,128,256,488,512}
       BENCH_OPERATIONS: ${BENCH_OPERATIONS:-1000}
       BENCH_RUNS: ${BENCH_RUNS:-5}
       BENCH_ENTRIES: ${BENCH_ENTRIES:-0}
+      BENCH_SECONDS: ${BENCH_SECONDS:-60}
     volumes: ["./deploy/admin-password.txt:/run/password:ro"]
     networks: [clients]
   # talks straight to an LDAP server, as someone who had broken into it would
@@ -179,8 +183,8 @@ services:
     <<: *app
     restart: "no"
     profiles: [tools]
-    image: fit-ldap/node:openldap
-    build: {context: ., dockerfile: docker/Dockerfile, target: node-openldap}
+    image: fit-ldap/node:alpine-openldap
+    build: {context: ., dockerfile: docker/Dockerfile, target: node, args: {OS: alpine, LDAP: openldap}}
     entrypoint: [ldapmodify]
     volumes: ["./deploy:/deploy:ro"]
     networks: [pair0, pair1]
@@ -193,7 +197,7 @@ networks:
   management: {internal: true}
 
 volumes:
-  node0: {name: "fit-ldap_node0-${LDAP0:-openldap}"}
-  node1: {name: "fit-ldap_node1-${LDAP1:-opendj}"}
-  node2: {name: "fit-ldap_node2-${LDAP2:-apacheds}"}
-  node3: {name: "fit-ldap_node3-${LDAP3:-389ds}"}
+  node0: {name: "fit-ldap_node0-${OS0:-alpine}-${LDAP0:-openldap}"}
+  node1: {name: "fit-ldap_node1-${OS1:-ubuntu}-${LDAP1:-opendj}"}
+  node2: {name: "fit-ldap_node2-${OS2:-amazon}-${LDAP2:-apacheds}"}
+  node3: {name: "fit-ldap_node3-${OS3:-opensuse}-${LDAP3:-389ds}"}

@@ -12,6 +12,8 @@ import java.security.KeyStore;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.util.Enumeration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * FIT-LDAP: binds BFT-SMaRt process ids to X.509 certificates, so that every channel
@@ -25,6 +27,12 @@ public final class TlsIdentity {
 	/** Only the container format needs a password; the file is protected by its permissions. */
 	private static final char[] STORE_PASSWORD = "fit-ldap".toCharArray();
 	private static final String CN_PREFIX = "fit-";
+
+	/**
+	 * Reading a key store takes thousands of hash iterations, and clients ask for a context at each attempt to
+	 * reconnect, in the threads that carry the traffic of the other replicas.
+	 */
+	private static final Map<String, SSLContext> CONTEXTS = new ConcurrentHashMap<>();
 
 	private TlsIdentity() {
 	}
@@ -40,7 +48,14 @@ public final class TlsIdentity {
 	/** Context that trusts only the certificate of the given process. */
 	public static SSLContext contextFor(TOMConfiguration conf, int remoteId)
 			throws GeneralSecurityException, IOException {
-		return context(conf, CN_PREFIX + principal(remoteId));
+		String cn = CN_PREFIX + principal(remoteId);
+		String key = cn + " " + conf.getSSLTLSKeyStore();
+		SSLContext context = CONTEXTS.get(key);
+		if (context == null) {
+			context = context(conf, cn);
+			CONTEXTS.put(key, context);
+		}
+		return context;
 	}
 
 	/** Context that trusts every known peer; the caller must then check {@link #isPeer}. */

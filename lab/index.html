@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FIT-LDAP lab</title>
+<style>
+:root { color-scheme: light dark; --bg: #f6f7f8; --panel: #fff; --text: #191919; --muted: #5d6871; --line: #d9dee2;
+  --accent: #0b6e63; --on-accent: #fff; --ok: #1c7a3f; --warn: #9a5b00; --bad: #b3261e; }
+@media (prefers-color-scheme: dark) { :root { --bg: #101214; --panel: #191919; --text: #efefef; --muted: #9aa6af;
+  --line: #333c43; --accent: #55c2b3; --on-accent: #0c1f1c; --ok: #6fce8f; --warn: #e8b05c; --bad: #f2918a; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+[hidden] { display: none !important; }
+header { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; padding: 10px 24px; background: var(--panel);
+  border-bottom: 1px solid var(--line); }
+header strong { font-size: 17px; } header a { color: var(--accent); }
+nav { display: flex; flex-wrap: wrap; gap: 2px; flex: 1; }
+nav button { border: 0; background: none; color: var(--muted); padding: 8px 12px; }
+nav button[aria-current=page] { color: var(--accent); font-weight: 600; box-shadow: inset 0 -2px var(--accent); }
+main { max-width: 1240px; margin: 0 auto; padding: 24px 24px 120px; }
+h1 { font-size: 22px; margin: 0; } h2 { font-size: 16px; margin: 0 0 8px; }
+p { margin: 6px 0; } .muted { color: var(--muted); } small { color: var(--muted); font-weight: 400; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+.bar h1 { margin-right: auto; } .bar select { width: auto; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+button:hover:enabled { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.danger { color: var(--bad); } button.small { padding: 3px 10px; font-size: 14px; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input:not([type=checkbox]), textarea, select { width: 100%; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 6px; padding: 7px 10px; }
+textarea { font: 13px/1.5 ui-monospace, monospace; }
+label { display: block; margin: 10px 0; font-weight: 600; } label > input:not([type=checkbox]), label > select, label > textarea { font-weight: 400; margin-top: 4px; }
+label small { display: block; }
+label.inline { display: inline-flex; gap: 8px; align-items: center; margin: 0; } label.inline > select { margin: 0; }
+label.check { display: inline-flex; gap: 7px; align-items: center; font-weight: 400; margin: 4px 16px 4px 0; }
+fieldset { border: 0; padding: 0; margin: 10px 0; } legend { font-weight: 600; padding: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; min-width: 0; }
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(255px, 1fr)); margin-bottom: 16px; }
+.grid .card { margin: 0; } .two { grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); align-items: start; }
+.fields { display: grid; gap: 0 16px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); align-items: start; }
+.head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.head h2 { margin: 0; }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--bad); }
+.fault select { flex-basis: 100%; } .fault { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 7px 12px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+td:not(:first-child):not(.number) { min-width: 110px; } tr:last-child td { border-bottom: 0; } th { color: var(--muted); font-size: 13px; white-space: nowrap; }
+td.number, th.number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.tools { white-space: nowrap; text-align: right; }
+dialog { width: min(640px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 10px; padding: 24px;
+  background: var(--panel); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / .45); } dialog h2 { font-size: 18px; }
+.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+#task { position: fixed; inset: auto 0 0 0; background: var(--panel); border-top: 1px solid var(--line); padding: 10px 24px;
+  box-shadow: 0 -4px 16px rgb(0 0 0 / .08); }
+#task .row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+#task .title { font-weight: 600; } #task progress { flex: 1; min-width: 80px; max-width: 320px; accent-color: var(--accent); }
+#task .row span:last-of-type { margin-right: auto; }
+#log { margin: 10px 0 0; max-height: 38vh; overflow: auto; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap;
+  overflow-wrap: anywhere; background: var(--bg); border-radius: 6px; padding: 10px; }
+.chart { position: relative; max-width: 800px; } .chart svg { display: block; width: 100%; height: auto; }
+.tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 12px; font-size: 13px; box-shadow: 0 4px 14px rgb(0 0 0 / .15); white-space: nowrap; z-index: 2; }
+.tip div { display: flex; gap: 8px; align-items: center; } .tip i { width: 14px; height: 3px; border-radius: 2px; }
+.tip b { min-width: 52px; } details { margin-top: 10px; } summary { cursor: pointer; color: var(--muted); }
+@media (max-width: 640px) { main { padding: 16px 16px 120px; } header, #task { padding-inline: 16px; } }
+</style>
+</head>
+<body>
+<header>
+  <strong>FIT-LDAP lab</strong>
+  <nav>
+    <button data-view="environment">Environment</button>
+    <button data-view="client">Client</button>
+    <button data-view="experiments">Experiments</button>
+    <button data-view="results">Results</button>
+  </nav>
+  <span id="summary" class="muted"></span>
+</header>
+<main id="view"></main>
+<section id="task" hidden aria-label="Current task">
+  <div class="row"><span class="title"></span><progress hidden></progress><span class="status" role="status"></span>
+    <button class="small" id="toggle">Show log</button><button class="small danger" id="cancel">Cancel</button></div>
+  <pre id="log" hidden></pre>
+</section>
+<dialog id="dialog"></dialog>
+<script>
+'use strict';
+const $ = selector => document.querySelector(selector);
+const SYSTEMS = {alpine: 'Alpine', ubuntu: 'Ubuntu', debian: 'Debian', rocky: 'Rocky Linux', amazon: 'Amazon Linux', opensuse: 'openSUSE'};
+const SERVERS = {openldap: 'OpenLDAP', opendj: 'OpenDJ', apacheds: 'ApacheDS', '389ds': '389 Directory Server'};
+const OPERATIONS = {search: 'Search', add: 'Add', modify: 'Modify', delete: 'Delete'};
+const FAULTS = {'kill-ldap': 'Kill LDAP server', 'kill-replica': 'Kill whole node', lie: 'Forge replies', delay: 'Delay replies',
+  tamper: 'Tamper with the data', 'kill-gateway': 'Kill gateway'};
+let state = null, choice = null, view = '', job = null, log = [], history = [], refresh = () => {};
+
+// Everything from the directory or from a file enters the page as text, never as HTML.
+function el(tag, properties, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(properties || {})) {
+    if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
+    else if (name in node) node[name] = value;
+    else node.setAttribute(name, value);
+  }
+  node.append(...children.flat(Infinity).filter(child => child != null && child !== false));
+  return node;
+}
+
+async function api(path, body = {}) {
+  let reply, result;
+  try {
+    reply = await fetch('/api/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    result = await reply.json();
+  } catch {
+    throw new Error('The lab does not respond. Is ./fitctl lab still running?');
+  }
+  if (!reply.ok) throw Object.assign(new Error(result.error), result);
+  return result;
+}
+
+const option = (value, text, selected) => el('option', {value, selected}, text);
+const select = (values, selected, properties = {}) => el('select', properties, Object.entries(values).map(([v, t]) => option(v, t, v === String(selected))));
+const field = (label, input, hint) => el('label', {}, label, input, hint && el('small', {}, hint));
+const check = (label, properties) => el('label', {className: 'check'}, el('input', {type: 'checkbox', ...properties}), label);
+const busy = () => job && job.status === 'running';
+const running = name => !!state && state.containers.some(c => c.service === name && c.state === 'running');
+const serving = () => running('web') && (running('gateway1') || running('gateway2'));
+const number = value => value.toLocaleString('en-US', {maximumFractionDigits: value < 100 ? 1 : 0});
+/** "Alpine/OpenLDAP, Ubuntu/OpenDJ…", in the order of the replicas */
+const describe = environment => {
+  const nodes = environment.nodes.map(n => `${SYSTEMS[n.os] || n.os}/${n.ldap === '389ds' ? '389DS' : SERVERS[n.ldap] || n.ldap}`);
+  return new Set(nodes).size === 1 ? `4 × ${nodes[0]}` : nodes.join(', ');
+};
+const shorten = (text, length) => text.length > length ? text.slice(0, length - 1) + '…' : text;
+
+function table(headers, rows, empty) {
+  const kind = header => header.startsWith('#') ? {className: 'number'} : {};
+  return el('div', {className: 'scroll'}, !rows.length ? el('p', {className: 'muted', style: 'padding: 12px'}, empty) : el('table', {},
+    el('thead', {}, el('tr', {}, headers.map(h => el('th', {scope: 'col', ...kind(h)}, h.replace('#', ''))))),
+    el('tbody', {}, rows.map(cells => el('tr', {}, cells.map((cell, i) =>
+      el('td', headers[i] === '' ? {className: 'tools'} : kind(headers[i]), cell)))))));
+}
+
+/** Opens a dialog. "submit" runs when it is confirmed; an error keeps it open. */
+function ask(title, content, action, submit, danger) {
+  const dialog = $('#dialog'), error = el('p', {className: 'error', role: 'alert'});
+  const button = el('button', {className: danger ? 'danger' : 'primary'}, action);
+  dialog.replaceChildren(el('form', {onsubmit: async event => {
+    event.preventDefault();
+    button.disabled = true;
+    error.textContent = '';
+    try { await submit(event.target); dialog.close(); } catch (e) { error.textContent = e.message; }
+    button.disabled = false;
+  }}, el('h2', {}, title), content, error,
+    el('div', {className: 'actions'}, el('button', {type: 'button', onclick: () => dialog.close()}, 'Cancel'), button)));
+  dialog.showModal();
+}
+
+/** Starts a task, showing a refusal next to the button that asked for it. */
+async function launch(path, body, error) {
+  error.textContent = '';
+  try {
+    await api(path, body);
+    await poll();
+    return true;
+  } catch (e) {
+    if (e.needErase) throw e;
+    error.textContent = e.message;
+    return false;
+  }
+}
+
+// ------------------------------------------------------------------ environment
+
+const PRESETS = {
+  'Full diversity': {nodes: [['alpine', 'openldap'], ['ubuntu', 'opendj'], ['amazon', 'apacheds'], ['opensuse', '389ds']], gateways: ['alpine', 'amazon']},
+  'Paper, without diversity': {nodes: Array(4).fill(['ubuntu', 'openldap']), gateways: ['ubuntu', 'ubuntu']},
+  'Paper, OpenLDAP and OpenDJ': {nodes: [['ubuntu', 'openldap'], ['ubuntu', 'opendj'], ['ubuntu', 'openldap'], ['ubuntu', 'opendj']], gateways: ['ubuntu', 'ubuntu']},
+  'Random': null,
+};
+
+function preset(name) {
+  const pick = list => list[Math.floor(Math.random() * list.length)], systems = Object.keys(state.pairs);
+  const chosen = PRESETS[name] || {gateways: [pick(systems), pick(systems)],
+    nodes: [0, 1, 2, 3].map(() => { const os = pick(systems); return [os, pick(state.pairs[os])]; })};
+  choice = {nodes: chosen.nodes.map(([os, ldap]) => ({os, ldap})), gateways: [...chosen.gateways]};
+  show('environment');
+}
+
+const sameChoice = () => JSON.stringify(choice) === JSON.stringify(state.choice);
+const systemNames = () => Object.fromEntries(Object.keys(state.pairs).map(os => [os, SYSTEMS[os] || os]));
+
+const views = {};
+
+views.environment = root => {
+  const error = el('p', {className: 'error', role: 'alert'});
+  const go = el('button', {className: 'primary', onclick: async () => {
+    try { await launch('start', choice, error); } catch {
+      ask('Change the replicas?', el('p', {}, 'The directory is erased, because servers filled at different moments would disagree. '
+        + 'The keys, the administrator password and the saved experiments are kept.'), 'Erase and start',
+        () => api('start', {...choice, erase: true}).then(poll), true);
+    }
+  }});
+  const stop = el('button', {onclick: () => launch('stop', {}, error)}, 'Stop');
+  const rejuvenate = el('button', {title: 'Recreates the four nodes from scratch, one at a time',
+    onclick: () => launch('rejuvenate', {}, error)}, 'Rejuvenate nodes');
+  const destroy = el('button', {className: 'danger', onclick: () => ask('Delete the environment?',
+    el('p', {}, 'This deletes the directory and the keys. The saved experiments are kept.'), 'Delete', () => api('destroy').then(poll), true)}, 'Delete');
+  const note = el('p', {className: 'muted'});
+  const problem = el('p', {className: 'error'});
+  const changes = [];  // what to update in each card when the state arrives
+
+  const systemSelect = (selected, label, change) => select(systemNames(), selected, {'aria-label': label, onchange: e => change(e.target.value)});
+  const nodeCard = (node, n) => {
+    const badge = el('span'), detail = el('p', {className: 'muted'}), missing = el('small');
+    const server = el('select', {'aria-label': `LDAP server of replica ${n}`, onchange: e => { node.ldap = e.target.value; update(); }});
+    const fill = () => {
+      const available = state.pairs[node.os];
+      if (!available.includes(node.ldap)) node.ldap = available[0];
+      server.replaceChildren(...available.map(ldap => option(ldap, SERVERS[ldap] || ldap, ldap === node.ldap)));
+      const absent = Object.keys(SERVERS).filter(ldap => !available.includes(ldap));
+      missing.textContent = absent.length ? `Not available on ${SYSTEMS[node.os]}: ${absent.map(l => SERVERS[l]).join(', ')}` : '';
+    };
+    fill();
+    const fault = select(Object.fromEntries(Object.entries(FAULTS).filter(([f]) => f !== 'kill-gateway')), '', {'aria-label': `Fault in replica ${n}`});
+    const cause = el('button', {className: 'small', onclick: () => launch('fault', {fault: fault.value, number: n}, error)}, 'Cause');
+    const heal = el('button', {className: 'small'}, 'Recover');
+    const controls = el('div', {className: 'fault'}, fault, cause, heal);
+    changes.push(() => {
+      const found = state.containers.find(c => c.service === 'replica' + n);
+      const told = (state.nodes || []).find(x => x.node === 'replica' + n), status = told && told.status;
+      const own = status && status.servers.find(s => s.name.endsWith('ldap' + n));
+      const [kind, text] = !found ? ['muted', 'not started'] : found.state !== 'running' ? ['error', 'stopped']
+        : !status ? ['warn', found.health === 'starting' ? 'starting' : 'no report'] : status.fault ? ['error', 'attacked: ' + status.fault]
+        : own && !own.healthy ? ['warn', 'LDAP server down'] : status.audit === 'intact' ? ['ok', 'intact'] : ['warn', status.audit];
+      badge.className = kind; badge.textContent = text;
+      detail.textContent = status ? `${number(status.executed)} requests · ${status.recoveries} recoveries · ${status.runtime}` : '';
+      controls.hidden = !found;
+      cause.disabled = !serving() || busy(); heal.disabled = busy();
+      const target = own && !own.healthy && !status.fault ? 'ldap' + n : 'replica' + n;
+      heal.onclick = () => launch('heal', {target}, error);
+    });
+    return el('section', {className: 'card'}, el('div', {className: 'head'}, el('h2', {}, `Replica ${n}`), badge),
+      field('Operating system', systemSelect(node.os, `System of replica ${n}`, os => { node.os = os; fill(); update(); })),
+      field('Directory service', server), missing, detail, controls);
+  };
+  const gatewayCard = (os, i) => {
+    const badge = el('span'), detail = el('p', {className: 'muted'}), name = `gateway${i + 1}`;
+    const cause = el('button', {className: 'small', onclick: () => launch('fault', {fault: 'kill-gateway', number: i + 1}, error)}, 'Kill gateway');
+    const heal = el('button', {className: 'small', onclick: () => launch('heal', {target: name}, error)}, 'Recover');
+    const controls = el('div', {className: 'fault'}, cause, heal);
+    changes.push(() => {
+      const found = state.containers.find(c => c.service === name);
+      const told = (state.nodes || []).find(x => x.node === name), status = told && told.status;
+      badge.className = !found ? 'muted' : found.state === 'running' ? 'ok' : 'error';
+      badge.textContent = !found ? 'not started' : found.state === 'running' ? 'running' : 'stopped';
+      detail.textContent = status ? `${number(status.served)} served · ${status.failed} failed · ${status.refused} refused` : '';
+      controls.hidden = !found;
+      cause.disabled = !serving() || busy(); heal.disabled = busy();
+    });
+    return el('section', {className: 'card'}, el('div', {className: 'head'}, el('h2', {}, `Gateway ${i + 1}`), badge),
+      field('Operating system', systemSelect(os, `System of gateway ${i + 1}`, value => { choice.gateways[i] = value; update(); })), detail, controls);
+  };
+
+  const presets = select({'': 'Choose a preset…', ...Object.fromEntries(Object.keys(PRESETS).map(p => [p, p]))}, '',
+    {'aria-label': 'Preset', onchange: e => e.target.value && preset(e.target.value)});
+  root.append(el('div', {className: 'bar'}, el('h1', {}, 'Environment'), presets, go, stop, rejuvenate, destroy),
+    problem, error, note,
+    el('div', {className: 'grid'}, choice.gateways.map(gatewayCard)), el('div', {className: 'grid'}, choice.nodes.map(nodeCard)));
+
+  function update() {
+    const up = state.containers.some(c => c.state === 'running');
+    const whole = up && state.containers.length === 7 && state.containers.every(c => c.state === 'running');
+    go.textContent = up && !sameChoice() ? 'Apply changes' : whole ? 'Running' : up ? 'Start what is stopped' : 'Start';
+    go.disabled = !state.checked || busy() || !!state.docker || whole && sameChoice();
+    stop.disabled = rejuvenate.disabled = !up || busy();
+    destroy.disabled = !state.installed || busy();
+    problem.textContent = state.docker || '';
+    const systems = new Set(choice.nodes.map(n => n.os)).size, servers = new Set(choice.nodes.map(n => n.ldap)).size;
+    note.textContent = `${systems} operating system${systems > 1 ? 's' : ''} and ${servers} directory service${servers > 1 ? 's' : ''} among the replicas. `
+      + (up && !sameChoice() ? 'Not applied yet. ' : '') + 'Every reply needs 3 matching votes of 4, so one replica may fail: cause one fault at a time.'
+      + (state.installed ? '' : ' The first start builds the images, which takes several minutes.');
+    changes.forEach(change => change());
+  }
+  refresh = update;
+  update();
+};
+
+// ------------------------------------------------------------------ client
+
+const splitDn = dn => dn.match(/(?:\\.|[^,\\])+/g) || [];
+/** "name: value" lines to {name: [values]} */
+function parseAttributes(text) {
+  const attributes = {};
+  for (const line of text.split('\n').filter(l => l.trim())) {
+    const colon = line.indexOf(':');
+    if (colon < 1) throw new Error(`Write each line as "name: value": ${line}`);
+    (attributes[line.slice(0, colon).trim()] ||= []).push(line.slice(colon + 1).trim());
+  }
+  return attributes;
+}
+const formatAttributes = attributes => Object.entries(attributes).flatMap(([name, values]) => values.map(v => `${name}: ${v}`)).join('\n');
+
+async function ldap(action, request, title) {
+  const entry = {title, time: new Date().toLocaleTimeString('en-GB')};
+  history.unshift(entry);
+  history.length = Math.min(history.length, 50);
+  try {
+    const result = await api('ldap', {action, request});
+    Object.assign(entry, {ok: true, text: action === 'search' ? `${result.entries.length} ${result.entries.length === 1 ? 'entry' : 'entries'}` : 'done', ms: result.milliseconds});
+    return result;
+  } catch (e) {
+    Object.assign(entry, {ok: false, text: e.message});
+    if (e.needPassword) setTimeout(askPassword);
+    throw e;
+  } finally {
+    drawHistory();
+  }
+}
+
+function askPassword() {
+  const input = el('input', {type: 'password', required: true, autocomplete: 'current-password'});
+  ask('Administrator password', [el('p', {}, 'It was changed since the installation. Type the current one; it is stored in deploy/admin-password.txt.'),
+    field('Password', input)], 'Save', () => api('password', {password: input.value}));
+}
+
+function drawHistory(target = $('#history')) {
+  if (target) target.replaceChildren(table(['Time', 'Operation', 'Result', '#ms'], history.map(h => [h.time, h.title,
+    el('span', {className: h.ok ? 'ok' : h.ok === false ? 'error' : 'muted'}, h.text || 'running'), h.ms == null ? '' : number(h.ms)]), 'No operations yet.'));
+}
+
+views.client = root => {
+  const base = state.base;
+  const off = el('p', {className: 'warn'}), error = el('p', {className: 'error', role: 'alert'});
+  const entries = el('input', {type: 'number', min: 1, max: 99000, value: 1000});
+  const create = el('button', {className: 'primary', onclick: () => launch('populate', {entries: +entries.value}, error)}, 'Populate');
+  const clear = el('button', {className: 'danger', onclick: () => launch('populate', {clear: true}, error)}, 'Delete generated people');
+
+  const searchBase = el('input', {value: base, required: true}), filter = el('input', {value: '(objectClass=*)', required: true});
+  const scope = select({sub: 'Whole subtree', one: 'One level', base: 'Only the entry'}, 'sub');
+  const searchError = el('p', {className: 'error', role: 'alert'}), results = el('div');
+  let latest = 0;
+  const find = async () => {
+    const turn = ++latest;  // a slow reply must not replace that of a newer search
+    searchError.textContent = '';
+    try {
+      const found = await ldap('search', {base: searchBase.value, scope: scope.value, filter: filter.value}, `Search ${filter.value}`);
+      if (turn !== latest) return;
+      results.replaceChildren(found.truncated ? el('p', {className: 'warn'}, 'Only the first 500 results are shown.') : '',
+        table(['DN', 'Attributes', ''], found.entries.map(e => [e.dn,
+          Object.entries(e.attributes).filter(([n]) => n !== 'objectClass').map(([n, v]) => `${n}: ${v.join(', ')}`).join(' · '),
+          [el('button', {className: 'small', onclick: () => edit(e)}, 'Edit'), ' ',
+            el('button', {className: 'small danger', onclick: () => remove(e.dn)}, 'Delete')]]), 'No entries found.'));
+    } catch (e) { if (turn === latest) searchError.textContent = e.message; }
+  };
+  const again = () => results.childElementCount && find();
+
+  const templates = {
+    person: ['uid=maria,ou=people,' + base, 'objectClass: inetOrgPerson\ncn: Maria Souza\nsn: Souza\nmail: maria@example.org\nuserPassword: change-me-1'],
+    group: ['cn=students,ou=groups,' + base, `objectClass: groupOfNames\ndescription: Students\nmember: uid=admin,ou=people,${base}`],
+    unit: ['ou=laboratory,' + base, 'objectClass: organizationalUnit\ndescription: Laboratory'],
+  };
+  const add = () => {
+    const dn = el('input', {required: true}), text = el('textarea', {rows: 8, required: true});
+    const kind = select({person: 'Person', group: 'Group', unit: 'Organizational unit'}, 'person', {onchange: () => fill()});
+    const fill = () => [dn.value, text.value] = templates[kind.value];
+    fill();
+    ask('Add an entry', [field('Template', kind), field('DN', dn), field('Attributes', text, 'One per line, as "name: value". Repeat the name for more values.')], 'Add', async () => {
+      const [rdn, ...parent] = splitDn(dn.value), equals = rdn ? rdn.indexOf('=') : -1;
+      if (equals < 1 || !parent.length) throw new Error('The DN must look like uid=name,ou=people,' + base);
+      const attributes = parseAttributes(text.value), rdnType = rdn.slice(0, equals).trim();
+      const rdnValue = rdn.slice(equals + 1).trim().replace(/\\(.)/g, '$1');
+      if (!Object.keys(attributes).some(name => name.toLowerCase() === rdnType.toLowerCase())) attributes[rdnType] = [rdnValue];
+      await ldap('add', {parent: parent.join(','), rdnType, rdnValue, attributes}, 'Add ' + dn.value);
+      again();
+    });
+  };
+  const edit = entry => {
+    const before = Object.fromEntries(Object.entries(entry.attributes).filter(([n]) => n !== 'jpegPhoto'));
+    const text = el('textarea', {rows: 12, value: formatAttributes(before)});
+    ask('Modify entry', [el('p', {}, entry.dn), field('Attributes', text, 'Delete a line to remove the value. To set a password, add "userPassword: …".')], 'Save', async () => {
+      const after = parseAttributes(text.value), changed = {};
+      for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        if (JSON.stringify(before[name] || []) !== JSON.stringify(after[name] || [])) changed[name] = after[name] || [];
+      }
+      if (!Object.keys(changed).length) return;
+      await ldap('modify', {dn: entry.dn, attributes: changed}, 'Modify ' + entry.dn);
+      again();
+    });
+  };
+  const remove = dn => ask('Delete entry?', el('p', {}, dn), 'Delete', async () => { await ldap('delete', {dn}, 'Delete ' + dn); again(); }, true);
+
+  root.append(el('div', {className: 'bar'}, el('h1', {}, 'Client'), el('button', {onclick: add}, 'Add an entry')), off,
+    el('section', {className: 'card'}, el('h2', {}, 'Populate the directory'),
+      el('p', {className: 'muted'}, 'Creates people user000001 onwards in ou=people, through the gateway and the consensus. The paper uses 45,000.'),
+      el('div', {className: 'bar', style: 'margin: 0'}, el('div', {style: 'width: 140px'}, entries), create, clear), error),
+    el('section', {className: 'card'}, el('h2', {}, 'Search'),
+      el('form', {onsubmit: e => { e.preventDefault(); find(); }}, el('div', {className: 'fields'}, field('Base', searchBase), field('Filter', filter), field('Scope', scope)),
+        el('button', {className: 'primary'}, 'Search')), searchError, results),
+    el('section', {className: 'card'}, el('h2', {}, 'Operations of this session'), el('div', {id: 'history'})));
+  drawHistory(root.querySelector('#history'));
+  refresh = () => {
+    off.textContent = serving() ? '' : 'The environment is not running: start it in the first tab.';
+    create.disabled = clear.disabled = busy() || !serving();
+  };
+  refresh();
+};
+
+// ------------------------------------------------------------------ experiments
+
+const numbers = text => text.split(/[\s,;]+/).filter(Boolean).map(Number);
+
+views.experiments = root => {
+  const off = el('p', {className: 'warn'});
+  const gateway = () => select({1: 'Gateway 1', 2: 'Gateway 2'}, 1);
+  const name = text => el('input', {maxLength: 80, placeholder: text});
+  const count = (value, min, max) => el('input', {type: 'number', value, min, max, required: true});
+
+  // throughput
+  const t = {name: name('With diversity'), clients: el('input', {required: true}), sizes: el('input', {required: true}), perClient: count(1000, 1, 100000),
+    runs: count(5, 1, 50), entries: count(0, 0, 99000), gateway: gateway()};
+  const kinds = Object.keys(OPERATIONS).map(value => el('input', {type: 'checkbox', value, checked: value === 'search'}));
+  const total = el('p', {className: 'muted'}), tError = el('p', {className: 'error', role: 'alert'});
+  const count_ = () => {
+    const chosen = kinds.filter(k => k.checked).length;
+    const sum = numbers(t.clients.value).reduce((a, b) => a + b, 0) * numbers(t.sizes.value).length * t.perClient.value * t.runs.value * chosen;
+    total.textContent = Number.isFinite(sum) ? `${number(sum)} operations in total.` : '';
+  };
+  const set = (clients, sizes, perClient, runs, entries) => {
+    Object.entries({clients, sizes, perClient, runs, entries}).forEach(([k, v]) => t[k].value = v);
+    count_();
+  };
+  const tGo = el('button', {className: 'primary'}, 'Run');
+  const throughput = el('form', {className: 'card', oninput: count_, onsubmit: async e => {
+    e.preventDefault();
+    if (await launch('throughput', {name: t.name.value, operations: kinds.filter(k => k.checked).map(k => k.value), clients: numbers(t.clients.value),
+      sizes: numbers(t.sizes.value), perClient: +t.perClient.value, runs: +t.runs.value, entries: +t.entries.value, gateway: +t.gateway.value}, tError)) watchLive();
+  }}, el('h2', {}, 'Throughput and latency'),
+    el('p', {className: 'muted'}, 'Simultaneous clients, each doing a number of operations, for several message sizes: section 3.1 of the paper.'),
+    el('div', {className: 'bar', style: 'margin: 8px 0'},
+      el('button', {type: 'button', className: 'small', onclick: () => set('10, 25, 50, 100', '1, 32, 64, 128, 256, 488, 512', 1000, 5, 45000)}, 'As in the paper'),
+      el('button', {type: 'button', className: 'small', onclick: () => set('5, 10, 25', '1, 128, 512', 100, 2, 0)}, 'Quick')),
+    field('Name', t.name),
+    el('fieldset', {}, el('legend', {}, 'Operations'), kinds.map(k => el('label', {className: 'check'}, k, OPERATIONS[k.value]))),
+    el('div', {className: 'fields'}, field('Clients', t.clients, 'Up to 5 numbers'), field('Message sizes, in bytes', t.sizes, 'Up to 10 numbers'),
+      field('Operations per client', t.perClient), field('Runs of each', t.runs), field('People in the directory', t.entries, 'Created before, if missing'),
+      field('Through', t.gateway)), total, tError, tGo);
+  set('5, 10, 25', '1, 128, 512', 100, 2, 0);
+
+  // resilience
+  const r = {name: name('LDAP server killed'), operation: select({search: 'Search', modify: 'Modify'}, 'search'), clients: count(10, 1, 400), size: count(488, 1, 65536),
+    seconds: count(90, 10, 1800), at: count(20, 1, 1799), healAt: count(50, 2, 1800), gateway: gateway(), fault: select(FAULTS, 'kill-ldap', {onchange: () => targets()}), number: el('select')};
+  const targets = () => r.number.replaceChildren(...(r.fault.value === 'kill-gateway' ? [1, 2] : [0, 1, 2, 3]).map(n =>
+    option(n, r.fault.value === 'kill-gateway' ? `Gateway ${n}` : `Replica ${n}`)));
+  targets();
+  const rError = el('p', {className: 'error', role: 'alert'}), rGo = el('button', {className: 'primary'}, 'Run');
+  const resilience = el('form', {className: 'card', onsubmit: async e => {
+    e.preventDefault();
+    if (await launch('resilience', {name: r.name.value, operation: r.operation.value, fault: r.fault.value, ...Object.fromEntries(
+      ['clients', 'size', 'seconds', 'at', 'healAt', 'gateway', 'number'].map(k => [k, +r[k].value]))}, rError)) watchLive();
+  }}, el('h2', {}, 'Effect of a fault'),
+    el('p', {className: 'muted'}, 'A constant load, measured every second, while a fault is caused and then undone: section 3.2 of the paper.'),
+    field('Name', r.name),
+    el('div', {className: 'fields'}, field('Fault', r.fault), field('Where', r.number), field('Fault at second', r.at), field('Recovery at second', r.healAt),
+      field('Duration, in seconds', r.seconds), field('Load', r.operation), field('Clients', r.clients), field('Message size, in bytes', r.size), field('Through', r.gateway)),
+    el('p', {className: 'muted'}, 'For forged and delayed replies, the replica is restarted before the load, ready for the attack. Recovery recreates it from scratch. Tampering has no recovery step: the audit repairs it.'), rError, rGo);
+
+  root.append(el('div', {className: 'bar'}, el('h1', {}, 'Experiments')), off, el('div', {className: 'grid two'}, throughput, resilience));
+  refresh = () => {
+    off.textContent = !serving() ? 'The environment is not running: start it in the first tab.' : sameChoice() ? '' :
+      'The choices of the first tab are not applied yet. Experiments use what is running: ' + describe(state.choice) + '.';
+    tGo.disabled = rGo.disabled = busy() || !serving();
+  };
+  refresh();
+};
+
+function watchLive() {
+  selected = new Set([job.experiment ? job.experiment.id : 'live']);
+  show('results');
+}
+
+// ------------------------------------------------------------------ results
+
+const METRICS = {operations_per_second: 'Throughput (operations/s)', latency_p50_ms: 'Median latency (ms)', latency_p99_ms: '99th percentile latency (ms)'};
+const MAX_SELECTED = 4;
+let saved = [], selected = new Set(), filters = {metric: 'operations_per_second', operation: '', size: ''};
+
+// Concrete colours rather than CSS variables, as the exported files have no style sheet.
+// Numbers of clients are ordered, so they take steps of one hue; experiments are identities, so they take different hues.
+const THEMES = {
+  light: {surface: '#ffffff', text: '#191919', muted: '#666666', grid: '#e7e7e7', axis: '#c2c2c2',
+    steps: ['#84b9f3', '#519ced', '#2370cd', '#1757ac', '#0e3d7e'], series: ['#257de0', '#f47230', '#00b894', '#f2a600']},
+  dark: {surface: '#191919', text: '#efefef', muted: '#9c9c9c', grid: '#303030', axis: '#474747',
+    steps: ['#1757ac', '#2370cd', '#338ced', '#6aabf1', '#b6d5f8'], series: ['#338ced', '#e76624', '#00a888', '#d28e05']},
+};
+const dark = matchMedia('(prefers-color-scheme: dark)');
+const ordered = (theme, count) => ({1: [2], 2: [1, 3], 3: [0, 2, 4], 4: [0, 1, 3, 4], 5: [0, 1, 2, 3, 4]})[count].map(i => THEMES[theme].steps[i]);
+
+function svg(tag, attributes, ...children) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes || {})) node.setAttribute(name, value);
+  node.append(...children.flat(Infinity).filter(c => c != null && c !== false));
+  return node;
+}
+
+function ticks(max) {
+  if (!(max > 0)) return [0, 1];
+  const rough = max / 4, power = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * power).find(s => s >= rough);
+  return Array.from({length: Math.ceil(max / step - 1e-9) + 1}, (_, i) => +(i * step).toPrecision(6));
+}
+const tick = (value, top) => top >= 10000 ? value / 1000 + 'K' : value.toLocaleString('en-US');
+
+/** Title, subtitle, legend, axes. Returns the drawing and the functions that place the data in it. */
+function frame(chart, theme) {
+  const c = THEMES[theme], W = 720, left = 56, right = 20, perRow = 4;
+  const rows = chart.legend.length > 1 ? Math.ceil(chart.legend.length / (chart.wide ? 1 : perRow)) : 0;
+  const top = 62 + (rows && rows * 20 + 10) + (chart.events ? 42 : 0), plot = 230, H = top + plot + 48, values = ticks(chart.max), limit = values.at(-1);
+  const y = value => top + plot - value / limit * plot;
+  const text = (x, at, size, fill, content, more) => svg('text', {x, y: at, 'font-size': size, fill, ...more}, content);
+  const drawing = svg('svg', {xmlns: 'http://www.w3.org/2000/svg', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img',
+    'aria-label': chart.title + '. ' + chart.subtitle, 'font-family': 'system-ui, -apple-system, "Segoe UI", sans-serif'},
+    svg('rect', {width: W, height: H, fill: c.surface}),
+    text(0, 18, 15, c.text, chart.title, {'font-weight': 600}), text(0, 37, 11.5, c.muted, chart.subtitle),
+    rows > 0 && chart.legend.map((name, i) => {
+      const x = chart.wide ? 0 : i % perRow * 125, at = 58 + (chart.wide ? i : Math.floor(i / perRow)) * 20;
+      return [svg('rect', {x, y: at - 9, width: 10, height: 10, rx: 2, fill: chart.colors(theme)[i]}), text(x + 16, at, 12, c.muted, name)];
+    }),
+    values.map(v => [svg('line', {x1: left, x2: W - right, y1: y(v), y2: y(v), stroke: v ? c.grid : c.axis}),
+      text(left - 8, y(v) + 4, 11.5, c.muted, tick(v, limit), {'text-anchor': 'end', style: 'font-variant-numeric: tabular-nums'})]),
+    text(left, chart.events ? 60 : top - 10, 11.5, c.muted, chart.yLabel), text((left + W - right) / 2, H - 6, 12, c.muted, chart.xLabel, {'text-anchor': 'middle'}));
+  return {drawing, c, y, text, left, top, plot, width: W - left - right, W};
+}
+
+/** Columns grouped by category, with a thin line from the lowest to the highest run. */
+function columns(chart, theme) {
+  const f = frame(chart, theme), {c, y, text} = f, colors = chart.colors(theme), band = f.width / chart.categories.length;
+  const size = Math.min(24, (band * .78) / chart.legend.length - 2), group = (size + 2) * chart.legend.length - 2;
+  let best = null;
+  chart.values.forEach((row, i) => row.forEach((cell, j) => { if (cell && (!best || cell.mean > best.cell.mean)) best = {i, j, cell}; }));
+  const zones = chart.categories.map((category, i) => {
+    const start = f.left + band * i, first = start + (band - group) / 2;
+    f.drawing.append(text(start + band / 2, f.top + f.plot + 18, 12, c.muted, String(category), {'text-anchor': 'middle'}));
+    chart.values[i].forEach((cell, j) => {
+      if (!cell) return;
+      const x = first + j * (size + 2), top = y(cell.mean), bottom = y(0), r = Math.min(4, size / 2, bottom - top);
+      f.drawing.append(svg('path', {fill: colors[j], d: `M${x},${bottom}V${top + r}q0,${-r} ${r},${-r}h${size - 2 * r}q${r},0 ${r},${r}V${bottom}z`}));
+      if (cell.high > cell.low) f.drawing.append(svg('line', {x1: x + size / 2, x2: x + size / 2, y1: y(cell.high), y2: y(cell.low), stroke: c.text, 'stroke-width': 1}));
+      if (best.i === i && best.j === j) f.drawing.append(text(x + size / 2, y(cell.high) - 5, 11.5, c.text, number(cell.mean), {'text-anchor': 'middle'}));
+    });
+    return {x: start, width: band, title: `${category} ${chart.unit}`, rows: chart.legend.map((name, j) => chart.values[i][j] && [colors[j], number(chart.values[i][j].mean), name]).filter(Boolean)};
+  });
+  return {...f, zones};
+}
+
+/** One line over time, with a dashed mark for each event. */
+function line(chart, theme) {
+  const f = frame(chart, theme), {c, y, text} = f, color = chart.colors(theme)[0], rows = chart.rows, last = chart.duration;
+  const x = second => f.left + (second - .5) / last * f.width, at = second => f.left + second / last * f.width;
+  ticks(last).filter(v => v <= last).forEach(v => f.drawing.append(text(at(v), f.top + f.plot + 18, 12, c.muted, String(v), {'text-anchor': 'middle'})));
+  // a recovery forced by the end of the load is only in the table
+  chart.events.filter(event => event.start <= last).forEach((event, i) => {
+    const place = at(event.start), end = place > f.left + f.width * .7;
+    f.drawing.append(svg('line', {x1: place, x2: place, y1: f.top - 30 + (i % 2) * 14, y2: f.top + f.plot, stroke: c.muted, 'stroke-width': 1.5, 'stroke-dasharray': '6 4'}),
+      text(place + (end ? -5 : 5), f.top - 22 + (i % 2) * 14, 11.5, c.text, `${event.name}, ${number(event.start)} s`, {'text-anchor': end ? 'end' : 'start'}));
+  });
+  if (rows.length) f.drawing.append(svg('path', {fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round',
+    d: rows.map((r, i) => (i ? 'L' : 'M') + x(r.second).toFixed(1) + ',' + y(r.operations_per_second).toFixed(1)).join('')}));
+  const width = f.width / last;
+  return {...f, cross: true, zones: rows.map(r => ({x: f.left + (r.second - 1) * width, width, title: `Second ${r.second}`,
+    rows: [[color, number(r.operations_per_second), 'operations/s'], [null, number(r.slowest_ms) + ' ms', 'slowest'], [null, String(r.errors), 'errors']]}))};
+}
+
+function download(name, blob) {
+  const link = el('a', {href: URL.createObjectURL(blob), download: name});
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
+/** The figure, its tooltip, its table and its files. The files are always light, for paper. */
+function figure(chart) {
+  const draw = theme => chart.rows ? line(chart, theme) : columns(chart, theme);
+  const f = draw(dark.matches ? 'dark' : 'light'), tip = el('div', {className: 'tip', hidden: true}), box = el('div', {className: 'chart'}, f.drawing, tip);
+  const cross = svg('line', {y1: f.top, y2: f.top + f.plot, stroke: f.c.axis, visibility: 'hidden'});
+  const wash = svg('rect', {y: f.top, height: f.plot, fill: f.c.text, opacity: .05, visibility: 'hidden'});
+  f.drawing.append(cross, wash);
+  const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); wash.setAttribute('visibility', 'hidden'); };
+  const point = zone => {
+    const middle = zone.x + zone.width / 2, mark = f.cross ? cross : wash;
+    for (const [k, v] of Object.entries(f.cross ? {x1: middle, x2: middle} : {x: zone.x, width: zone.width})) mark.setAttribute(k, v);
+    mark.setAttribute('visibility', 'visible');
+    tip.replaceChildren(el('div', {className: 'muted'}, zone.title), ...zone.rows.map(([color, value, name]) =>
+      el('div', {}, el('i', {style: color ? `background: ${color}` : ''}), el('b', {}, value), el('span', {className: 'muted'}, name))));
+    tip.hidden = false;
+    const scale = box.clientWidth / f.W, x = middle * scale;
+    tip.style.top = f.top * scale + 'px';
+    tip.style.left = Math.max(0, x > box.clientWidth / 2 ? x - tip.offsetWidth - 14 : x + 14) + 'px';
+  };
+  if (f.zones.length) {
+    let at = 0;
+    const area = svg('rect', {x: f.left, y: f.top, width: f.width, height: f.plot, fill: 'transparent', tabindex: 0, 'aria-label': 'Values: use the left and right arrows'});
+    area.addEventListener('pointermove', e => {
+      const x = (e.clientX - f.drawing.getBoundingClientRect().left) * f.W / box.clientWidth;
+      const zone = f.zones.find(z => x >= z.x && x < z.x + z.width);
+      zone ? point(zone) : hide();
+    });
+    area.addEventListener('focus', () => point(f.zones[at]));
+    area.addEventListener('keydown', e => {
+      const move = {ArrowLeft: -1, ArrowRight: 1}[e.key];
+      if (move) { at = Math.max(0, Math.min(f.zones.length - 1, at + move)); point(f.zones[at]); e.preventDefault(); }
+    });
+    area.addEventListener('pointerleave', hide);
+    area.addEventListener('blur', hide);
+    f.drawing.append(area);
+  }
+  const source = () => new XMLSerializer().serializeToString(draw('light').drawing);
+  const png = () => {
+    const image = new Image(), url = URL.createObjectURL(new Blob([source()], {type: 'image/svg+xml'}));
+    image.onload = () => {
+      const canvas = el('canvas', {width: image.width * 3, height: image.height * 3});
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob(blob => download(chart.file + '.png', blob));
+      URL.revokeObjectURL(url);
+    };
+    image.src = url;
+  };
+  return el('section', {className: 'card'}, box,
+    el('div', {className: 'actions', style: 'margin-top: 10px'}, el('button', {className: 'small', onclick: png}, 'PNG'),
+      el('button', {className: 'small', onclick: () => download(chart.file + '.svg', new Blob([source()], {type: 'image/svg+xml'}))}, 'SVG')),
+    el('details', {}, el('summary', {}, 'Table'), chart.table()));
+}
+
+const summary = values => values.length ? {mean: values.reduce((a, b) => a + b, 0) / values.length, low: Math.min(...values), high: Math.max(...values)} : null;
+const fileName = text => text.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'figure';
+const cells = (e, clients, size) => summary(e.rows.filter(r => r.operation === filters.operation && r.clients === clients && r.bytes === size).map(r => r[filters.metric]));
+const unique = values => [...new Set(values)].sort((a, b) => a - b);
+const highest = charts => Math.max(0, ...charts.flatMap(c => c.values.flat().filter(Boolean).map(v => v.high)));
+
+function groupedTable(chart, first) {
+  return table([first, ...chart.legend.map(l => '#' + l)], chart.categories.map((category, i) =>
+    [String(category), ...chart.values[i].map(v => v ? `${number(v.mean)} (${number(v.low)}–${number(v.high)})` : '–')]), 'No values.');
+}
+
+/** One figure for each experiment, as figures 3 and 4 of the paper; with more than one, another that compares them. */
+function throughputCharts(chosen) {
+  const label = METRICS[filters.metric], what = OPERATIONS[filters.operation];
+  const charts = chosen.map(e => {
+    const clients = e.parameters.clients;
+    const chart = {title: `${e.name}: ${what.toLowerCase()}`, subtitle: describe(e.environment), legend: clients.map(n => `${n} client${n > 1 ? 's' : ''}`),
+      colors: theme => ordered(theme, clients.length), categories: e.parameters.sizes, unit: 'bytes', xLabel: 'Message size (bytes)', yLabel: label,
+      values: e.parameters.sizes.map(size => clients.map(n => cells(e, n, size))), file: fileName(`${e.name}-${filters.operation}-${filters.metric}`)};
+    return Object.assign(chart, {table: () => groupedTable(chart, 'Bytes')});
+  });
+  const max = highest(charts);
+  charts.forEach(chart => chart.max = max);  // the same scale, or the figures could not be compared
+  const sizes = unique(chosen.flatMap(e => e.parameters.sizes)), size = +filters.size;
+  if (chosen.length > 1 && sizes.includes(size)) {
+    const clients = unique(chosen.flatMap(e => e.parameters.clients));
+    const chart = {title: `Comparison: ${what.toLowerCase()} of ${size} bytes`, subtitle: 'Mean of the runs; the thin line goes from the lowest to the highest.',
+      legend: chosen.map(e => shorten(`${e.name}: ${describe(e.environment)}`, 115)), wide: true, colors: theme => chosen.map(e => THEMES[theme].series[slot(e)]), categories: clients,
+      unit: 'clients', xLabel: 'Simultaneous clients', yLabel: label, values: clients.map(n => chosen.map(e => cells(e, n, size))), file: fileName(`comparison-${filters.operation}-${size}-${filters.metric}`)};
+    chart.max = highest([chart]);
+    charts.unshift(Object.assign(chart, {table: () => groupedTable(chart, 'Clients')}));
+  }
+  return charts;
+}
+
+// An experiment keeps its colour while others are selected and deselected around it.
+const slots = new Map();
+function slot(experiment) {
+  for (const id of slots.keys()) if (!selected.has(id)) slots.delete(id);
+  if (!slots.has(experiment.id)) slots.set(experiment.id, [0, 1, 2, 3].find(i => ![...slots.values()].includes(i)));
+  return slots.get(experiment.id);
+}
+
+function resilienceCharts(chosen) {
+  const max = Math.max(0, ...chosen.flatMap(e => e.rows.map(r => r.operations_per_second)));
+  return chosen.map(e => ({title: `${e.name}: ${OPERATIONS[e.parameters.operation].toLowerCase()}, ${e.parameters.clients} clients`, subtitle: describe(e.environment), legend: ['Operations/s'],
+    colors: theme => [THEMES[theme].series[0]], rows: e.rows, duration: e.parameters.seconds, events: e.events, max, xLabel: 'Time (s)', yLabel: 'Throughput (operations/s)',
+    file: fileName(e.name), table: () => el('div', {}, e.events.length ? table(['Event', '#Began (s)', '#Ended (s)'], e.events.map(v => [v.name, String(v.start), v.end == null ? '–' : String(v.end)]), '') : '',
+      table(['#Second', '#Operations/s', '#Slowest (ms)', '#Errors'], e.rows.map(r => [r.second, r.operations_per_second, r.slowest_ms, r.errors].map(String)), 'No values.'))}));
+}
+
+function csv(e) {
+  if (!e.rows.length) return;
+  const names = Object.keys(e.rows[0]);
+  download(fileName(e.name) + '.csv', new Blob([[names.join(','), ...e.rows.map(r => names.map(n => r[n]).join(','))].join('\n') + '\n'], {type: 'text/csv'}));
+}
+
+/** The saved experiments and, first of all, the one that is running. */
+function allExperiments() {
+  const live = busy() && job.experiment;
+  return live ? [live, ...saved.filter(e => e.id !== live.id)] : saved;
+}
+
+views.results = async root => {
+  saved = (await api('experiments')).experiments;
+  const list = el('div'), controls = el('div', {className: 'bar', style: 'margin-top: 16px'}), figures = el('div', {className: 'grid two'}), hint = el('p', {className: 'muted'});
+  root.append(el('div', {className: 'bar'}, el('h1', {}, 'Results')), list, controls, hint, figures);
+  let drawn = '';
+
+  const draw = () => {
+    const all = allExperiments();
+    if (selected.has('live') && busy() && job.experiment) selected = new Set([job.experiment.id]);
+    for (const id of selected) if (id !== 'live' && !all.some(e => e.id === id)) selected.delete(id);
+    if (!selected.size && all.length) selected.add(all[0].id);
+    list.replaceChildren(table(['', 'Name', 'Kind', 'Environment', 'Date', ''], all.map(e => {
+      const live = busy() && job.experiment && job.experiment.id === e.id;
+      return [el('input', {type: 'checkbox', checked: selected.has(e.id), 'aria-label': 'Show ' + e.name, disabled: !selected.has(e.id) && selected.size >= MAX_SELECTED,
+        onchange: event => { event.target.checked ? selected.add(e.id) : selected.delete(e.id); draw(); }}),
+        [e.name, !e.complete && el('small', {className: live ? '' : 'warn'}, live ? ' running' : ' incomplete')].filter(Boolean),
+        el('span', {style: 'white-space: nowrap'}, e.kind === 'throughput' ? 'Throughput' : 'Fault'), describe(e.environment), e.created.replace('T', ' '),
+        live ? '' : [el('button', {className: 'small', onclick: () => csv(e)}, 'CSV'), ' ', el('button', {className: 'small danger',
+          onclick: () => ask('Delete the results?', el('p', {}, e.name), 'Delete', async () => { await api('delete-experiment', {id: e.id}); show('results'); }, true)}, 'Delete')]];
+    }), 'No experiments yet. Run one in the previous tab.'));
+
+    const chosen = all.filter(e => selected.has(e.id)), timed = chosen.filter(e => e.kind === 'throughput'), faults = chosen.filter(e => e.kind === 'resilience');
+    const operations = Object.keys(OPERATIONS).filter(o => timed.some(e => e.parameters.operations.includes(o)));
+    if (!operations.includes(filters.operation)) filters.operation = operations[0] || '';
+    const common = unique(timed.flatMap(e => e.parameters.sizes)).filter(s => timed.every(e => e.parameters.sizes.includes(s)));
+    if (!common.includes(+filters.size)) filters.size = common.includes(488) ? 488 : common.at(-1) || '';
+    const pick = (label, name, values) => el('label', {className: 'inline'}, label, select(values, filters[name], {onchange: e => { filters[name] = e.target.value; draw(); }}));
+    controls.replaceChildren(...!timed.length ? [] : [pick('Metric', 'metric', METRICS), pick('Operation', 'operation', Object.fromEntries(operations.map(o => [o, OPERATIONS[o]]))),
+      ...timed.length > 1 && common.length ? [pick('Size compared', 'size', Object.fromEntries(common.map(s => [s, s + ' bytes'])))] : []]);
+    const errors = timed.reduce((sum, e) => sum + e.rows.reduce((a, r) => a + r.errors, 0), 0);
+    hint.className = errors ? 'warn' : 'muted';
+    hint.textContent = errors ? `${number(errors)} operations failed and are not counted; the CSV tells in which runs.` : chosen.length === 1 ? 'Select more experiments, up to 4, to compare them.' : '';
+    figures.replaceChildren(...[...timed.length ? throughputCharts(timed.filter(e => e.parameters.operations.includes(filters.operation))) : [], ...resilienceCharts(faults)].map(figure));
+  };
+  draw();
+  refresh = async () => {
+    // only what is running changes by itself; redrawing otherwise would close tables and tooltips
+    const live = job && job.experiment, now = live ? `${job.id} ${job.status} ${live.rows.length} ${(live.events || []).length}` : '';
+    if (now === drawn) return;
+    drawn = now;
+    if (live && !busy()) saved = (await api('experiments')).experiments;
+    draw();
+  };
+};
+dark.addEventListener('change', () => show(view));
+
+// ------------------------------------------------------------------ current task
+
+let logOpen = false, dismissed = '';
+function drawTask() {
+  const panel = $('#task');
+  panel.hidden = !job || dismissed === job.id;
+  if (!job) return;
+  const time = job.seconds < 60 ? job.seconds + ' s' : `${Math.floor(job.seconds / 60)} min ${job.seconds % 60} s`;
+  panel.querySelector('.title').textContent = job.title;
+  const status = panel.querySelector('.status'), bar = panel.querySelector('progress');
+  const [kind, text] = {running: ['muted', 'running'], done: ['ok', 'done'], failed: ['error', 'failed'], cancelled: ['warn', 'cancelled']}[job.status];
+  status.className = 'status ' + kind;
+  status.textContent = `${text}, ${time}` + (job.status === 'failed' && log.length ? `: ${log.at(-1)}` : '');
+  bar.hidden = !busy() || !job.progress;
+  if (job.progress) [bar.value, bar.max] = job.progress;
+  $('#cancel').textContent = busy() ? 'Cancel' : 'Close';
+  $('#toggle').textContent = logOpen ? 'Hide log' : 'Show log';
+  const pre = $('#log'), atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+  pre.hidden = !logOpen;
+  if (logOpen) {
+    pre.textContent = log.join('\n');
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+  }
+}
+$('#toggle').addEventListener('click', () => { logOpen = !logOpen; drawTask(); $('#log').scrollTop = $('#log').scrollHeight; });
+$('#cancel').addEventListener('click', async () => {
+  if (busy()) await api('cancel').catch(() => {}); else dismissed = job.id;
+  drawTask();
+});
+
+// ------------------------------------------------------------------ navigation
+
+async function show(name) {
+  view = name;
+  refresh = () => {};
+  document.querySelectorAll('nav button').forEach(button =>
+    button.dataset.view === name ? button.setAttribute('aria-current', 'page') : button.removeAttribute('aria-current'));
+  const root = el('main', {id: 'view'});
+  try {
+    await views[name](root);
+  } catch (e) {
+    root.replaceChildren(el('p', {className: 'error'}, e.message), el('button', {onclick: () => show(name)}, 'Try again'));
+  }
+  if (view === name) $('#view').replaceWith(root);
+}
+
+document.querySelectorAll('nav button').forEach(button => button.addEventListener('click', () => state && show(button.dataset.view)));
+
+let polling = null, timer = null;
+/** Brings the state up to date. Calls made meanwhile share the same request, then ask again. */
+async function poll() {
+  clearTimeout(timer);
+  while (polling) await polling.catch(() => {});
+  const request = async () => {
+    const next = await api('state', job ? {job: job.id, since: job.next} : {});
+    if (next.job) {
+      log = job && job.id === next.job.id ? [...log, ...next.job.lines].slice(-3000) : next.job.lines;
+      if (job && job.id === next.job.id && job.status === 'running' && next.job.status === 'failed') logOpen = true;
+    }
+    [state, job] = [next, next.job];
+  };
+  polling = request().finally(() => { polling = null; });
+  try {
+    await polling;
+    choice ||= structuredClone(state.choice);
+    const live = state.containers.filter(c => c.state === 'running').length;
+    $('#summary').textContent = !state.checked ? '' : live ? `${live} of ${state.containers.length} containers running` : 'Environment stopped';
+    if (!view) await show('environment');
+    await refresh();
+    drawTask();
+  } catch (e) {
+    $('#summary').textContent = e.message;
+  } finally {
+    clearTimeout(timer);
+    timer = setTimeout(poll, busy() ? 1000 : 3000);
+  }
+}
+poll();
+</script>
+</body>
+</html>

@@ -43,9 +43,10 @@ if [ ! -e "$DATA/ready" ]; then
         { cat "$DATA/setup.log"; exit 1; }
     # Replicas send passwords already hashed. The default global ACIs, which let anyone read any branch
     # and users change their own entries, are dropped.
-    sed -i -E \
-        -e '/^ds-cfg-global-aci:.*acl "(Anonymous read access|Self entry modification|Self entry read|User-Visible operational attributes)"/Id' \
-        -e 's/^(ds-cfg-allow-pre-encoded-passwords): false/\1: true/' "$HOME_DIR/config/config.ldif"
+    grep -viE '^ds-cfg-global-aci:.*acl "(Anonymous read access|Self entry modification|Self entry read|User-Visible operational attributes)"' \
+        "$HOME_DIR/config/config.ldif" |
+        sed 's/^ds-cfg-allow-pre-encoded-passwords: false/ds-cfg-allow-pre-encoded-passwords: true/' > "$DATA/config.new"
+    cat "$DATA/config.new" > "$HOME_DIR/config/config.ldif"
     tree > "$DATA/tree.ldif"
     "$HOME_DIR/bin/import-ldif" --offline --includeBranch o=fit --backendID userRoot \
         --ldifFile "$DATA/tree.ldif" >>"$DATA/setup.log" 2>&1 || { cat "$DATA/setup.log"; exit 1; }

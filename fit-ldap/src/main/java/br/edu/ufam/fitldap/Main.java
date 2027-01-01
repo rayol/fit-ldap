@@ -4,6 +4,7 @@ import br.edu.ufam.fitldap.gateway.GatewayServer;
 import br.edu.ufam.fitldap.replica.ReplicaServer;
 import br.edu.ufam.fitldap.tools.Benchmark;
 import br.edu.ufam.fitldap.tools.ClusterStatus;
+import br.edu.ufam.fitldap.tools.Populate;
 import br.edu.ufam.fitldap.tools.Provision;
 import br.edu.ufam.fitldap.web.WebConsole;
 
@@ -26,9 +27,11 @@ public final class Main {
             case "web" -> WebConsole.start(config);
             case "provision" -> Provision.run(config);
             case "bench" -> Benchmark.run(config);
+            case "load" -> Benchmark.load(config);
+            case "populate" -> Populate.run(config, Arrays.copyOfRange(args, 1, args.length));
             case "status" -> System.exit(ClusterStatus.run(config, Arrays.copyOfRange(args, 1, args.length)));
             default -> {
-                System.err.println("Usage: fit-ldap replica|gateway|web|provision|bench|status");
+                System.err.println("Usage: fit-ldap replica|gateway|web|provision|bench|load|populate|status");
                 System.exit(2);
             }
         }

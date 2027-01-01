@@ -10,15 +10,24 @@ if [ ! -e "$DATA/ready" ]; then
     echo "Preparing OpenLDAP"
     rm -rf "$DATA/db" "$DATA/slapd.conf" "$DATA/tree.ldif"
     mkdir "$DATA/db"
+    # each system keeps schemas and modules in its own place
+    schema=/etc/openldap/schema
+    [ -d $schema ] || schema=/etc/ldap/schema
+    for modules in /usr/lib64/openldap /usr/lib/ldap /usr/lib/openldap; do
+        [ ! -e "$modules/pw-sha2.so" ] || break
+    done
+    # where there is no such module, the backend is built into slapd
+    backend=
+    [ ! -e "$modules/back_mdb.so" ] || backend="moduleload back_mdb.so"
     # rootdn has no password: nobody can bind as it
     cat > "$DATA/slapd.conf" <<CONF
-include /etc/openldap/schema/core.schema
-include /etc/openldap/schema/cosine.schema
-include /etc/openldap/schema/inetorgperson.schema
-include /etc/openldap/schema/nis.schema
-modulepath /usr/lib/openldap
-moduleload back_mdb
-moduleload pw-sha2
+include $schema/core.schema
+include $schema/cosine.schema
+include $schema/inetorgperson.schema
+include $schema/nis.schema
+modulepath $modules
+$backend
+moduleload pw-sha2.so
 pidfile /tmp/slapd.pid
 sizelimit unlimited
 timelimit unlimited

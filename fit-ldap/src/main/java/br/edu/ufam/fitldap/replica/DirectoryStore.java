@@ -4,13 +4,20 @@ import com.unboundid.ldap.sdk.Entry;
 import com.unboundid.ldap.sdk.Filter;
 import com.unboundid.ldap.sdk.LDAPException;
 import com.unboundid.ldap.sdk.RDN;
+import com.unboundid.ldap.sdk.ResultCode;
 import com.unboundid.ldap.sdk.SearchScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * The LDAP servers of a replica, in order of preference. Reads go to the first healthy one; writes go
@@ -20,6 +27,9 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class DirectoryStore implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(DirectoryStore.class);
+
+    /** The audit holds the total order, so it does not wait longer than this for a standby that gives no sign. */
+    private static final int PROBE_MILLIS = 1_000;
 
     /** No server of this replica can answer; the other replicas will outvote it. */
     public static final class UnavailableException extends Exception {
@@ -41,6 +51,8 @@ public final class DirectoryStore implements AutoCloseable {
     private final Set<LdapBackend> stale = ConcurrentHashMap.newKeySet();
     /** The last server set aside is the only one known to hold every write that succeeded. */
     private volatile LdapBackend lastInUse;
+    /** Pings still without an answer, or whose answer came too late for the audit that sent them. */
+    private final Map<LdapBackend, CompletableFuture<Void>> probes = new HashMap<>();
 
     public DirectoryStore(List<LdapBackend> servers, String base) {
         this.servers = List.copyOf(servers);
@@ -151,7 +163,7 @@ public final class DirectoryStore implements AutoCloseable {
     }
 
     /** Brings servers that were set aside, or whose content differs from the primary, up to date. */
-    public void repair() throws UnavailableException {
+    public synchronized void repair() throws UnavailableException {
         if (stale.size() == servers.size()) {
             readmitLastInUse();
         }
@@ -162,7 +174,7 @@ public final class DirectoryStore implements AutoCloseable {
         for (LdapBackend server : servers) {
             try {
                 if (stale.contains(server)) {
-                    server.ping();
+                    probe(server);
                 }
                 if (align(server, content) > 0 || stale.contains(server)) {
                     LOG.info("{} is up to date with the replica", server.name());
@@ -171,6 +183,36 @@ public final class DirectoryStore implements AutoCloseable {
             } catch (LDAPException e) {
                 setAside(server, e);
             }
+        }
+    }
+
+    /** A server that answers late is readmitted by the next audit, which finds the answer waiting. */
+    private void probe(LdapBackend server) throws LDAPException {
+        CompletableFuture<Void> probe = probes.get(server);
+        if (probe == null || probe.isCompletedExceptionally()) {
+            CompletableFuture<Void> started = new CompletableFuture<>();
+            Thread.ofPlatform().daemon().name("probe " + server.name()).start(() -> {
+                try {
+                    server.ping();
+                    started.complete(null);
+                } catch (LDAPException | RuntimeException e) {
+                    started.completeExceptionally(e);
+                }
+            });
+            probes.put(server, started);
+            probe = started;
+        }
+        try {
+            probe.get(PROBE_MILLIS, TimeUnit.MILLISECONDS);
+            probes.remove(server);
+        } catch (TimeoutException e) {
+            throw new LDAPException(ResultCode.TIMEOUT, "no answer yet");
+        } catch (ExecutionException e) {
+            throw e.getCause() instanceof LDAPException cause ? cause
+                    : new LDAPException(ResultCode.LOCAL_ERROR, "ping failed", e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new LDAPException(ResultCode.LOCAL_ERROR, "interrupted", e);
         }
     }
 
